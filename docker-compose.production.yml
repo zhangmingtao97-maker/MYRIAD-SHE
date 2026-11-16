@@ -14,6 +14,10 @@ services:
       - /data/myriadshe.com.key:/etc/nginx/certs/myriadshe.com.key:ro
       - /data/hszf/hszfckga.com_bundle.crt:/etc/nginx/certs/hszfckga.com_bundle.crt:ro
       - /data/hszf/hszfckga.com.key:/etc/nginx/certs/hszfckga.com.key:ro
+      - /opt/zf.myriad-she:/srv/zf:ro
+      - /opt/zf.myriad-she/nginx/site.conf:/etc/nginx/conf.d/zf.conf:ro
+      - /data/zf.myriadshe.com_bundle.crt:/etc/nginx/certs/zf.myriadshe.com_bundle.crt:ro
+      - /data/zf.myriadshe.com.key:/etc/nginx/certs/zf.myriadshe.com.key:ro
     depends_on:
       api: { condition: service_healthy }
       admin: { condition: service_started }

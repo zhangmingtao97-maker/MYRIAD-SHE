@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f5f0e8">
+  <meta name="description" content="MYRIAD SHE，一本关于女性、自我与日常生活的线上杂志。">
+  <title>MYRIAD SHE · 在日常里，与自己相逢</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23533229'/%3E%3Ctext x='9' y='46' font-family='Georgia' font-size='37' fill='%23f5f0e8'%3EMS%3C/text%3E%3C/svg%3E">
+  <link rel="preload" href="assets/SourceHanSerifCN-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">跳到正文</a>
+  <header class="header wrap">
+    <a class="brand" href="#" aria-label="MYRIAD SHE 首页">MYRIAD SHE<span>看见她，也看见自己</span></a>
+    <nav class="desktop-nav" aria-label="主导航"><a class="active" href="#issue">本期</a><a href="#journal">阅读</a><a href="#letter">来信</a><button data-about>关于我们</button></nav>
+    <button class="library" data-library>我的书页 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4z"/></svg><span id="saved-count" hidden>0</span></button>
+    <button class="menu-toggle" aria-label="展开导航" aria-expanded="false"><span></span><span></span></button>
+  </header>
+  <main id="main">
+    <section class="issue wrap" id="issue" aria-labelledby="hero-title">
+      <div class="issue-top"><span>一本关于自我与日常的线上杂志</span><span>VOL. 01 <i></i> 2026 · 冬</span></div>
+      <div class="hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow"><span class="tiny-star">✳</span> 本期主题 <span class="en">THE ART OF SLOWING DOWN</span></div>
+          <h1 id="hero-title">把时间，<br><span>还给自己。</span></h1>
+          <p class="hero-description">不必总是向前。<br>也可以停一停，听见内心细微的声响。<br>在日常的缝隙里，重新找到自己的节奏。</p>
+          <button class="read-link" data-read="slow">翻开本期 <span class="arrow">↗</span></button>
+          <div class="hero-bottom"><span class="issue-number">01</span><span>慢下来，是一种温柔的选择。<br><span class="en">A LITTLE SLOWER, A LITTLE CLOSER.</span></span></div>
+        </div>
+        <figure class="hero-figure">
+          <button class="hero-image" data-read="slow" aria-label="阅读本期：把时间，还给自己"><img src="assets/meadow.jpg" alt="晨光穿过薄雾，落在安静的草地与树木上" width="1800" height="1200"><span class="image-note">给生活<br>留一点空白。</span><span class="image-index">THE QUIET ISSUE / 01</span></button>
+          <figcaption><span>早晨的光，从不催促一棵树。</span><span class="en">A MOMENT OF STILLNESS</span></figcaption>
+        </figure>
+      </div>
+      <a class="scroll-note" href="#journal"><span></span> 往下，慢慢读 <span>↓</span></a>
+    </section>
+
+    <section class="journal wrap" id="journal" aria-labelledby="journal-title">
+      <div class="section-heading"><div><span class="eyebrow en">CURATED WITH CARE</span><h2 id="journal-title">一些，值得停留的文字<span>编辑精选</span></h2></div><span class="section-mark">READ AT YOUR OWN PACE ↙</span></div>
+      <div class="journal-controls"><div class="filters" role="group" aria-label="筛选文章"><button class="selected" data-filter="all" aria-pressed="true">全部 <sup>03</sup></button><button data-filter="self" aria-pressed="false">与自己</button><button data-filter="life" aria-pressed="false">在日常</button><button data-filter="nature" aria-pressed="false">向自然</button></div><span class="reading-note">没有标准答案，只有不同的看见。</span></div>
+      <div class="stories" id="stories"></div>
+    </section>
+
+    <section class="pause" aria-label="一刻留白"><div class="wrap pause-inner"><span class="en">A SMALL PAUSE</span><blockquote>允许一朵花，<br class="mobile-break">按照自己的时间盛开。</blockquote><p>也允许你自己。</p><div class="botanical" aria-hidden="true"><svg viewBox="0 0 100 150"><path d="M45 145Q53 90 64 14M51 112Q18 109 21 77Q51 78 51 112M57 78Q81 78 86 47Q59 48 57 78M61 49Q37 46 43 18Q66 26 61 49"/></svg></div></div></section>
+
+    <section class="letter wrap" id="letter"><div><span class="eyebrow en">LETTERS, NOT NOISE</span><h2>偶尔来信，<br>陪你回到生活。</h2></div><div class="letter-right"><p>把值得慢读的故事，放进你的信箱。<br>不追赶热点，只分享真正在意的事。</p><form id="subscribe-form"><label for="email" class="sr-only">你的邮箱地址</label><div class="email-field"><input id="email" name="email" type="email" required placeholder="留下你的邮箱" autocomplete="email"><button aria-label="订阅编辑来信" type="submit">订阅来信 <span>↗</span></button></div><p class="form-note" id="subscribe-note" aria-live="polite">这是一封慢信。你可以随时告别。</p></form></div></section>
+  </main>
+  <footer class="footer wrap"><div class="footer-brand">MYRIAD SHE<span>万千种她，万千种生活。</span></div><span class="en">© 2026 MYRIAD SHE</span><button data-about>关于这本杂志 ↗</button><a href="#">回到页首 ↑</a></footer>
+
+  <dialog id="reader" aria-labelledby="reader-title"><div class="reader-toolbar"><span class="en">MYRIAD SHE / JOURNAL</span><button class="close-button" data-close aria-label="关闭阅读">×</button></div><div class="reading-progress"></div><article class="reader-content"><div class="eyebrow" id="reader-meta"></div><h2 id="reader-title"></h2><p class="reader-intro" id="reader-intro"></p><img id="reader-image" alt=""><div id="reader-body"></div><div class="reader-end"><span>— 谢谢你，把这一刻留给阅读 —</span><button class="save-button" id="save-article">收藏这页 <span>＋</span></button></div></article></dialog>
+  <dialog id="library-dialog" class="small-dialog" aria-labelledby="library-title"><div class="reader-toolbar"><span class="en">YOUR LITTLE LIBRARY</span><button class="close-button" data-close aria-label="关闭书页">×</button></div><div class="dialog-inner"><span class="eyebrow">留给以后的自己</span><h2 id="library-title">我的书页</h2><div id="library-list"></div></div></dialog>
+  <dialog id="about-dialog" class="small-dialog" aria-labelledby="about-title"><div class="reader-toolbar"><span class="en">A NOTE FROM THE EDITORS</span><button class="close-button" data-close aria-label="关闭关于">×</button></div><div class="dialog-inner"><span class="about-monogram">MS</span><h2 id="about-title">万千种她，<br>万千种生活。</h2><p>MYRIAD SHE 是一本关于女性、自我与日常的线上杂志。我们记录真实的处境，也珍惜那些尚未被命名的感受。</p><p>我们相信，好的内容不是替你回答，而是陪你看见。愿这里成为你忙碌生活里，一个可以安心停留的地方。</p><span class="eyebrow">温柔地观察，自由地生长。</span></div></dialog>
+  <div class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
