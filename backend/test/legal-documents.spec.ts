@@ -10,13 +10,14 @@ import type { AddressInfo } from 'node:net';
 import type { Request } from 'express';
 import { DatabaseService } from '../src/database/database.service';
 import { AuditService } from '../src/admin/audit.service';
-import { importWord } from '../src/content/docx-import';
+import { importLegalDocument } from '../src/content/legal-document-import';
 import { cleanLegalHtml, sanitizeLegalDocument } from '../src/content/legal-document';
 import type { LegalDocument } from '../src/content/legal-document';
 import { LegalDocumentsController } from '../src/content/legal-documents.controller';
 import { AdminAuthGuard } from '../src/auth/admin-auth.guard';
 // Include the standalone worker in the test compiler's dependency graph.
 import '../src/content/docx-import.worker';
+import '../src/content/markdown-import.worker';
 
 const admin = { user: { sub: 'admin:test' } } as Request & { user: { sub: string } };
 const copy = (richText: string) => ({ richText, fontSize: 14, color: '#5c493c' });
@@ -116,7 +117,7 @@ async function wordFixture() {
 
 test('real DOCX import retains headings, bold and underline without modifying a draft', async () => {
   const buffer = await wordFixture();
-  const result = await importWord({ originalname: '用户协议.docx', buffer, size: buffer.length });
+  const result = await importLegalDocument({ originalname: '用户协议.docx', buffer, size: buffer.length });
   assert.match(result.html, /<h1>用户协议<\/h1>/);
   assert.match(result.html, /<strong>重要条款<\/strong>/);
   assert.match(result.html, /<u>下划线<\/u>/);
@@ -124,18 +125,56 @@ test('real DOCX import retains headings, bold and underline without modifying a 
 });
 
 test('Word import rejects old formats, corrupt archives, excessive inflated data and empty content', async () => {
-  await assert.rejects(importWord({ originalname: 'old.doc', buffer: Buffer.from('x'), size: 1 }), BadRequestException);
-  await assert.rejects(importWord({ originalname: 'large.docx', buffer: Buffer.from('x'), size: 6 * 1024 * 1024 }), BadRequestException);
-  await assert.rejects(importWord({ originalname: 'broken.docx', buffer: Buffer.from('invalid'), size: 7 }), BadRequestException);
+  await assert.rejects(importLegalDocument({ originalname: 'old.doc', buffer: Buffer.from('x'), size: 1 }), BadRequestException);
+  await assert.rejects(importLegalDocument({ originalname: 'large.docx', buffer: Buffer.from('x'), size: 6 * 1024 * 1024 }), BadRequestException);
+  await assert.rejects(importLegalDocument({ originalname: 'broken.docx', buffer: Buffer.from('invalid'), size: 7 }), BadRequestException);
   const zip = new JSZip(); zip.file('word/document.xml', 'x'.repeat(21 * 1024 * 1024));
   const inflated = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
-  await assert.rejects(importWord({ originalname: 'inflated.docx', buffer: inflated, size: inflated.length }), /过大|复杂/);
+  await assert.rejects(importLegalDocument({ originalname: 'inflated.docx', buffer: inflated, size: inflated.length }), /过大|复杂/);
   const empty = new JSZip(); empty.file('placeholder.txt', 'empty');
   const buffer = await empty.generateAsync({ type: 'nodebuffer' });
-  await assert.rejects(importWord({ originalname: 'empty.docx', buffer, size: buffer.length }), /正文/);
+  await assert.rejects(importLegalDocument({ originalname: 'empty.docx', buffer, size: buffer.length }), /正文/);
 });
 
-test('HTTP routes validate DTOs, accept multipart Word and long JSON drafts, and keep the legacy privacy URL working', async () => {
+const markdownFile = (source: string | Buffer, originalname = '隐私政策.md') => {
+  const buffer = typeof source === 'string' ? Buffer.from(source) : source;
+  return { originalname, buffer, size: buffer.length };
+};
+
+test('Markdown import preserves Chinese text, headings, lists, tables and line breaks', async () => {
+  const result = await importLegalDocument(markdownFile('\ufeff# 隐私政策\r\n\r\n**重要条款**与*说明*\r\n第二行\r\n\r\n- 手机号\r\n- 可选头像\r\n\r\n1. 联系开发者\r\n2. 申请删除\r\n\r\n| 信息 | 用途 |\r\n| --- | --- |\r\n| 手机号 | 登录 |', '隐私政策.MD'));
+  assert.match(result.html, /<h1>隐私政策<\/h1>/);
+  assert.match(result.html, /<strong>重要条款<\/strong>与<em>说明<\/em><br\s*\/>第二行/);
+  assert.match(result.html, /<ul><li>手机号<\/li><li>可选头像<\/li><\/ul>/);
+  assert.match(result.html, /<ol><li>联系开发者<\/li><li>申请删除<\/li><\/ol>/);
+  assert.match(result.html, /<table>.*<th>信息<\/th>.*<td>登录<\/td>.*<\/table>/);
+  assert.ok(!result.html.includes('</h1><br'));
+  assert.ok(result.warnings.length > 0);
+  assert.equal(sanitizeLegalDocument(document(result.html)).body.richText, result.html);
+});
+
+test('Markdown treats embedded HTML as text, removes active links and images, and retains code text', async () => {
+  const result = await importLegalDocument(markdownFile('# 安全条款\n\n<script>alert(1)</script>\n\n[联系我们](https://example.invalid)\n\n![照片说明](https://example.invalid/private.jpg)\n\n```html\n<img src=x onerror=alert(1)>\n第二行\n```'));
+  assert.doesNotMatch(result.html, /<(script|img|a|iframe)\b/);
+  assert.match(result.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(result.html, /联系我们/);
+  assert.match(result.html, /照片说明/);
+  assert.match(result.html, /&lt;img.*<br\s*\/>第二行/);
+});
+
+test('Markdown rejects invalid UTF-8, binary content, empty documents and both input and output length overflow', async () => {
+  await assert.rejects(importLegalDocument(), /请上传/);
+  await assert.rejects(importLegalDocument(markdownFile('text', 'policy.txt')), /请上传/);
+  await assert.rejects(importLegalDocument({ ...markdownFile('x'), size: 6 * 1024 * 1024 }), /5 MB/);
+  await assert.rejects(importLegalDocument(markdownFile(Buffer.from([0xff, 0xfe, 0x41, 0x00]))), /UTF-8/);
+  await assert.rejects(importLegalDocument(markdownFile('text\u0000binary')), /无效字符/);
+  await assert.rejects(importLegalDocument(markdownFile(' \r\n\t')), /没有可导入/);
+  await assert.rejects(importLegalDocument(markdownFile('---')), /没有可导入/);
+  await assert.rejects(importLegalDocument(markdownFile('条款'.repeat(100_001))), /200,000/);
+  await assert.rejects(importLegalDocument(markdownFile('**条款**\n\n'.repeat(10_000))), /200,000/);
+});
+
+test('HTTP routes validate DTOs, accept Word and Markdown previews without writes, and keep the legacy privacy URL working', async () => {
   const { database, audit } = harness();
   const app = await NestFactory.create<NestExpressApplication>({
     module: class TestModule {}, controllers: [LegalDocumentsController],
@@ -155,6 +194,16 @@ test('HTTP routes validate DTOs, accept multipart Word and long JSON drafts, and
     form.append('file', new Blob([new Uint8Array(buffer)]), 'policy.docx');
     const imported = await send(`${base}/legal-documents/user-agreement/import`, { method: 'POST', body: form });
     assert.equal(imported.status, 201); assert.match((await imported.json()).html, /重要条款/);
+    for (const key of ['privacy-policy', 'user-agreement']) {
+      const markdown = new FormData(); markdown.append('file', new Blob(['# 正式政策\n\n**条款正文**'], { type: 'text/markdown' }), 'policy.md');
+      const preview = await send(`${base}/legal-documents/${key}/import`, { method: 'POST', body: markdown });
+      assert.equal(preview.status, 201); assert.match((await preview.json()).html, /<h1>正式政策<\/h1>/);
+      const unchanged = await send(`${base}/legal-documents/${key}/manage`);
+      assert.equal((await unchanged.json()).editVersion, 1, 'preview must not save a draft');
+    }
+    const badMarkdown = new FormData(); badMarkdown.append('file', new Blob([new Uint8Array([0xff])]), 'bad.md');
+    assert.equal((await send(`${base}/legal-documents/user-agreement/import`, { method: 'POST', body: badMarkdown })).status, 400);
+    assert.equal((await fetch(`${base}/legal-documents/user-agreement/import`, { method: 'POST', body: new FormData() })).status, 401);
     const draft = { editVersion: 1, ...document('<p>' + '新条款'.repeat(40_000) + '</p>') };
     const saved = await send(`${base}/legal-documents/user-agreement/manage`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(draft) });
     assert.equal(saved.status, 200); assert.equal((await saved.json()).editVersion, 2);

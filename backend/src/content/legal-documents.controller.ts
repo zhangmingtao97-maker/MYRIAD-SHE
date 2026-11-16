@@ -6,7 +6,7 @@ import { DatabaseService } from '../database/database.service';
 import { AuditService } from '../admin/audit.service';
 import { AdminAuthGuard } from '../auth/admin-auth.guard';
 import { LegalDocument, legalKey, sanitizeLegalDocument } from './legal-document';
-import { importWord } from './docx-import';
+import { importLegalDocument } from './legal-document-import';
 
 class SaveLegalDocumentDto {
   @IsInt() @Min(1) editVersion!: number;
@@ -65,7 +65,7 @@ export class LegalDocumentsController {
   async import(@Param('key') key: string, @UploadedFile() file?: Express.Multer.File) {
     legalKey(key);
     // Conversion is a preview only; no draft or publication is changed here.
-    return importWord(file);
+    return importLegalDocument(file);
   }
 
   @Header('Cache-Control', 'no-store')
