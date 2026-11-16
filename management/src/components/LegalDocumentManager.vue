@@ -119,10 +119,10 @@ async function upload(event: Event) {
   const file = input.files?.[0]; input.value = '';
   if (!file || disabled.value) return;
   error.value = ''; message.value = '';
-  if (!/\.docx$/i.test(file.name) || file.size < 1 || file.size > 5 * 1024 * 1024) {
-    error.value = '请上传不超过 5 MB 的 .docx 文档；.doc 文件请在 Word 中另存为 .docx。'; return;
+  if (!/\.(docx|md)$/i.test(file.name) || file.size < 1 || file.size > 5 * 1024 * 1024) {
+    error.value = '请上传不超过 5 MB 的 .docx 或 UTF-8 编码的 .md 文档；.doc 文件请在 Word 中另存为 .docx。'; return;
   }
-  busy.value = '正在解析 Word…';
+  busy.value = /\.md$/i.test(file.name) ? '正在解析 Markdown…' : '正在解析 Word…';
   try {
     const form = new FormData(); form.append('file', file);
     const result = await call(`${base.value}/import`, { method: 'POST', body: form }, 30_000);
@@ -135,7 +135,7 @@ function acceptImport() {
   if (!imported.value || !content.value || disabled.value) return;
   content.value.body.richText = imported.value.html;
   content.value.updatedDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
-  imported.value = null; markDirty(); message.value = 'Word 正文已载入；请核对标题、生效日期和版本号，再保存草稿。';
+  imported.value = null; markDirty(); message.value = '文档正文已载入；请核对标题、生效日期和版本号，再保存草稿。';
 }
 async function save() {
   if (!content.value || disabled.value || imported.value) return;
@@ -200,7 +200,7 @@ defineExpose({ reload, restore });
     <p v-if="conflict" class="error" role="alert">云端文档已更新，本地内容已保留。请先复制需要保留的文字，再重新载入最新草稿。</p>
     <form v-if="content" class="practice-form" @submit.prevent="save">
       <fieldset class="legal-fields" :disabled="disabled">
-        <section class="observation-copy-group legal-upload"><h3>从 Word 导入正文</h3><label>选择 Word 文件<input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" @change="upload" /></label><small>支持 .docx，最大 5 MB。保留标题、段落、加粗、下划线和列表；正文最多 200,000 字符。复杂排版请在导入后核对。</small></section>
+        <section class="observation-copy-group legal-upload"><h3>从 Word / Markdown 导入正文</h3><label>选择文档<input type="file" accept=".docx,.md,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/markdown" @change="upload" /></label><small>支持 .docx 和 UTF-8 编码的 .md，最大 5 MB。保留标题、段落、强调、列表和表格；正文最多 200,000 字符。导入后请先核对预览，再替换草稿。</small></section>
         <section v-if="imported" class="observation-copy-group"><h3>导入预览 · {{ imported.fileName }}</h3><p v-for="warning in imported.warnings" :key="warning" class="muted">{{ warning }}</p><div class="legal-preview" v-html="imported.html" /><div class="form-actions"><button type="button" @click="acceptImport">用此正文替换本地草稿</button><button type="button" class="quiet" @click="imported = null">取消导入</button></div><small>替换仅更新本地正文，标题、导语和生效日期请在下方单独填写。</small></section>
         <div class="observation-copy-groups"><section class="observation-copy-group"><h3>文档信息</h3><label>文档标题<input v-model="content.title.richText" maxlength="160" required @input="markDirty" /></label><label>导语（选填）<textarea v-model="content.intro.richText" maxlength="1000" rows="3" @input="markDirty" /></label><label>更新日期（选填）<DatePickerField v-model="content.updatedDate" aria-label="更新日期" placeholder="选择日期" clearable @change="markDirty" /></label><label>生效日期（发布必填）<DatePickerField ref="effectiveDateInput" v-model="content.effectiveDate" aria-label="生效日期" placeholder="选择日期" clearable @change="markDirty" /></label><label>版本号<input v-model="content.version" maxlength="16" pattern="[0-9]{1,4}(\.[0-9]{1,4}){0,2}" required placeholder="例如 1.0 或 1.1.2" @input="markDirty" /></label><label>本次更新说明（选填）<textarea v-model="content.updateNotes" maxlength="1000" rows="3" @input="markDirty" /></label></section>
           <section class="observation-copy-group"><h3>正文编辑</h3><RichTextEditor v-model="content.body.richText" label="完整正文" basic :disabled="disabled" @change="markDirty" /><small>字号与颜色由小程序统一排版。{{ content.body.richText.length.toLocaleString() }} / 200,000 字符（含格式标记）。</small></section></div>
