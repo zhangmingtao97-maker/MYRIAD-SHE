@@ -9697,8 +9697,5 @@ onBeforeUnmount(() => {
         </section>
       </div>
     </Teleport>
-    <footer v-if="!loggedIn" class="filing-footer" aria-label="网站备案信息">
-      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">蜀ICP备2026044906号-1</a>
-    </footer>
   </div>
 </template>
