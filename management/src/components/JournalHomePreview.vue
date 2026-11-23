@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { ManagedIssueModule } from '../api-shapes';
+import type { ManagedAudioTrack } from '../api-shapes';
+import { DEFAULT_JOURNAL_INTRODUCTION, type PublicHomeModule } from '../../../miniprogram/utils/content';
+import { issueModuleLabel } from '../journal-presentation';
 import PhonePreview from './PhonePreview.vue';
 import RichTextView from './RichTextView.vue';
 
 const props = defineProps<{
-  modules: ManagedIssueModule[];
+  modules: PublicHomeModule[];
   imageUrls: Record<string, string>;
   backgroundImageUrl?: string;
   activeKey: string;
@@ -22,13 +24,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{ (event: 'pick', key: string): void }>();
 
-// 与右侧「栏目」选择器保持同一套中文名，方便在预览里认出是哪一块。
-const moduleLabels: Record<string, string> = {
-  issueMeta: '刊期信息', coverStory: '封面与主题', cover: '封面图片', opener: '主题开篇', story: '人物纪实',
-  storyAction: '人物入口', image: '图片与说明', quote: '引言', audio: '微声音', question: '本期问题',
-  observationAction: '观察入口', sharedPracticeAction: '一起谈谈', contents: '本期目录', archive: '策展档案', brandFooter: '品牌页尾',
-};
-
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 const rich = (value: unknown) => (typeof value === 'string' && value.trim() ? value : '');
 const textOrFallback = (value: unknown, fallback = '') => {
@@ -38,13 +33,12 @@ const textOrFallback = (value: unknown, fallback = '') => {
 const pairedRichText = (plainValue: unknown, richValue: unknown, fallbackRichText = '') => {
   return text(plainValue).trim() ? rich(richValue) : rich(fallbackRichText);
 };
-const label = (module: ManagedIssueModule) => moduleLabels[module.type] || String(module.type);
 // 序号和右侧「栏目选择器」保持一致（隐藏的栏目也占号）。
-const orderNumber = (module: ManagedIssueModule) => String(props.modules.indexOf(module) + 1).padStart(2, '0');
-const tracksOf = (module: ManagedIssueModule) => module.tracks || [];
+const orderNumber = (module: PublicHomeModule) => String(props.modules.indexOf(module) + 1).padStart(2, '0');
+const tracksOf = (module: PublicHomeModule): ManagedAudioTrack[] => Array.isArray(module.tracks) ? module.tracks : [];
 const introduction = computed(() => {
   const meta = props.modules.find((module) => module.type === 'issueMeta' && module.enabled);
-  return typeof meta?.introduction === 'string' ? meta.introduction : '记录女性的真实经历，也邀请你观察自己的生活';
+  return typeof meta?.introduction === 'string' ? meta.introduction : DEFAULT_JOURNAL_INTRODUCTION;
 });
 
 const questionActions = computed(() => props.modules.filter(
@@ -60,7 +54,7 @@ const rows = computed(() => props.modules.filter((module) => {
   return true;
 }));
 
-function contentsOf(module: ManagedIssueModule) {
+function contentsOf(module: PublicHomeModule) {
   const pair = (field: string, fallback: string, fallbackRichText = '') => {
     const candidate = text(module[field]);
     return {
@@ -82,36 +76,36 @@ function contentsOf(module: ManagedIssueModule) {
   }));
 }
 
-function moduleHeadingText(module: ManagedIssueModule) {
+function moduleHeadingText(module: PublicHomeModule) {
   return textOrFallback(module.title, text(module.month));
 }
 
-function moduleHeadingRichText(module: ManagedIssueModule) {
+function moduleHeadingRichText(module: PublicHomeModule) {
   return text(module.title).trim() ? rich(module.titleRichText) : rich(module.monthRichText);
 }
 
-function moduleBodyText(module: ManagedIssueModule) {
+function moduleBodyText(module: PublicHomeModule) {
   return text(module.body) || text(module.text) || text(module.caption);
 }
 
-function moduleBodyRichText(module: ManagedIssueModule) {
+function moduleBodyRichText(module: PublicHomeModule) {
   if (text(module.body).trim()) return rich(module.bodyRichText);
   if (text(module.text).trim()) return rich(module.textRichText);
   if (text(module.caption).trim()) return rich(module.captionRichText);
   return '';
 }
 
-function storyActionOf(module: ManagedIssueModule) {
+function storyActionOf(module: PublicHomeModule) {
   return props.modules.find(
     (item) => item.type === 'storyAction' && (text(item.targetId) || 'story') === module.id,
   );
 }
 
-function storyActionTitle(module: ManagedIssueModule) {
+function storyActionTitle(module: PublicHomeModule) {
   return textOrFallback(storyActionOf(module)?.title, '进入本期人物');
 }
 
-function storyActionTitleRichText(module: ManagedIssueModule) {
+function storyActionTitleRichText(module: PublicHomeModule) {
   const actionTitle = text(storyActionOf(module)?.title);
   return actionTitle.trim() ? rich(storyActionOf(module)?.titleRichText) : '';
 }
@@ -147,10 +141,10 @@ const resolvedKey = computed(() => {
           'preview-block',
           { 'is-preview-active': module.id === resolvedKey, 'is-preview-off': !module.enabled },
         ]"
-        :title="`${label(module)}：点击定位到右侧编辑区`"
+        :title="`${issueModuleLabel(module)}：点击定位到右侧编辑区`"
         @click="emit('pick', module.id)"
       >
-        <span class="preview-block-tag">{{ orderNumber(module) }} · {{ label(module) }}<em v-if="!module.enabled">已隐藏</em></span>
+        <span class="preview-block-tag">{{ orderNumber(module) }} · {{ issueModuleLabel(module) }}<em v-if="!module.enabled">已隐藏</em></span>
         <template v-if="module.type === 'coverStory'">
           <img v-if="imageUrls[module.id]" class="preview-image" :src="imageUrls[module.id]" :alt="text(module.altText)" />
           <div v-if="imageUrls[module.id]" class="preview-cover-caption"><span><RichTextView :text="module.captionLeft" :rich-text="module.captionLeftRichText" :inline="true" /></span><span><RichTextView :text="module.captionRight" :rich-text="module.captionRightRichText" :inline="true" /></span></div>

@@ -12,6 +12,8 @@ import type { Request } from 'express';
 import type { PoolClient } from 'pg';
 import { AuditService } from '../src/admin/audit.service';
 import { ContentController } from '../src/content/content.controller';
+import { normalizePublishAudioTracks } from '../src/content/journal-publication';
+import type { IssueModule } from '../src/content/journal-content';
 import { defaultDiscussionContent, validateDiscussionContent } from '../src/content/discussion-content';
 import { plainTextFromRichText, sanitizeRichText } from '../src/content/rich-text';
 import { DatabaseService } from '../src/database/database.service';
@@ -2255,8 +2257,7 @@ test('micro voice tracks accept video media and detail-page copy', () => {
 });
 
 test('publishing keeps playable micro voice videos and synchronizes the first media', () => {
-  const { controller } = issueEditHarness(1);
-  const normalize = (sections: unknown[]) => (controller as unknown as { normalizePublishAudioTracks: (value: unknown[]) => void }).normalizePublishAudioTracks(sections);
+  const normalize = (sections: unknown[]) => normalizePublishAudioTracks(sections as IssueModule[]);
   const audio = {
     id: 'audio', type: 'audio', order: 0, enabled: true, title: '草稿标题', duration: '00:01',
     audioObjectKey: 'content/audio/voice-01.mp3', mediaType: 'audio', videoObjectKey: '', detailTitle: '', description: '', quote: '', subtitle: '', transcript: '',
@@ -2308,8 +2309,7 @@ test('home signs published micro voice video tracks and strips storage object ke
 });
 
 test('publishing audio keeps any uploaded subset and drops unfinished drafts', () => {
-  const { controller } = issueEditHarness(1);
-  const normalize = (sections: unknown[]) => (controller as unknown as { normalizePublishAudioTracks: (value: unknown[]) => void }).normalizePublishAudioTracks(sections);
+  const normalize = (sections: unknown[]) => normalizePublishAudioTracks(sections as IssueModule[]);
   const audio = {
     id: 'audio', type: 'audio', order: 0, enabled: true, title: '草稿标题', duration: '00:01',
     audioObjectKey: 'content/audio/voice-01.mp3', quote: '草稿引言', subtitle: '', transcript: '',

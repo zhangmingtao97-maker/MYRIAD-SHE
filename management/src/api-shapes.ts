@@ -6,15 +6,9 @@ type AuditActorType = 'user' | 'admin' | 'system';
 import { isDiscussionContent } from './discussion-content';
 import type { DiscussionContent } from './discussion-content';
 
-export interface PublicHome {
-  issue: { code: string; label: string; labelRichText: string; month: string; monthRichText: string; theme: string; themeRichText: string; question: string; questionRichText: string; microVoiceTitle: string | null; microVoiceDuration: string | null; homeMetaRichText: string; homeMetaFontSize: number; homeMetaColor: string; homeCoverCaptionLeft: string; homeCoverCaptionLeftRichText: string; homeCoverCaptionRight: string; homeCoverCaptionRightRichText: string; homeBackgroundUrl: string } | null;
-  question: string;
-  coverUrl: string;
-  microVoice: { title: string; duration: string; url: string; enabled: boolean };
-  sections: string[];
-  publishedVersion?: number;
-  modules?: ManagedIssueModule[];
-}
+import type { PublicHomeContent } from '../../miniprogram/utils/content';
+
+export type PublicHome = PublicHomeContent;
 
 export interface ManagedIssueModule {
   id: string;
@@ -285,10 +279,6 @@ function isBoundedText(value: unknown, maximum: number, minimum = 0): value is s
   return isText(value) && value.length >= minimum && value.length <= maximum;
 }
 
-function isPublicMediaUrl(value: unknown) {
-  return isBoundedText(value, 2048) && (value === '' || /^https?:\/\/[^\s]+$/i.test(value));
-}
-
 function isHttpUrl(value: unknown, maximum: number) {
   return isBoundedText(value, maximum, 1) && /^https?:\/\/[^\s]+$/i.test(value);
 }
@@ -310,34 +300,6 @@ function isNonNegativeInteger(value: unknown): value is number {
 
 function isPage(value: unknown): value is Record<string, unknown> & { total: number; limit: number; offset: number } {
   return isRecord(value) && isNonNegativeInteger(value.total) && isPositiveInteger(value.limit) && isNonNegativeInteger(value.offset);
-}
-
-export function isPublicHome(value: unknown): value is PublicHome {
-  if (!isRecord(value)) return false;
-  const issue = value.issue;
-  const voice = value.microVoice;
-  const validIssue = issue === null || (isRecord(issue)
-    && isBoundedText(issue.code, 64, 2) && isBoundedText(issue.label, 80, 2) && isBoundedText(issue.month, 40, 2)
-    && isBoundedText(issue.theme, 200, 2) && isBoundedText(issue.question, 500, 2)
-    && isBoundedText(issue.labelRichText, 24000) && isBoundedText(issue.monthRichText, 24000)
-    && isBoundedText(issue.themeRichText, 24000) && isBoundedText(issue.questionRichText, 24000)
-    && (issue.microVoiceTitle === null || isBoundedText(issue.microVoiceTitle, 120))
-    && (issue.microVoiceDuration === null || isBoundedText(issue.microVoiceDuration, 20))
-    && isBoundedText(issue.homeMetaRichText, 24000)
-    && isPositiveInteger(issue.homeMetaFontSize) && issue.homeMetaFontSize >= 12 && issue.homeMetaFontSize <= 48
-    && typeof issue.homeMetaColor === 'string' && /^#[0-9a-f]{6}$/i.test(issue.homeMetaColor)
-    && isBoundedText(issue.homeCoverCaptionLeft, 80) && !/[\r\n]/.test(issue.homeCoverCaptionLeft)
-    && isBoundedText(issue.homeCoverCaptionLeftRichText, 24000)
-    && isBoundedText(issue.homeCoverCaptionRight, 80) && !/[\r\n]/.test(issue.homeCoverCaptionRight)
-    && isBoundedText(issue.homeCoverCaptionRightRichText, 24000)
-    && isPublicMediaUrl(issue.homeBackgroundUrl));
-  return validIssue && isBoundedText(value.question, 500) && isBoundedText(value.coverUrl, 2048)
-    && Array.isArray(value.sections) && value.sections.length <= 16 && value.sections.every((section) => isBoundedText(section, 80, 1))
-    && isRecord(voice) && isBoundedText(voice.title, 120) && isBoundedText(voice.duration, 20)
-    && isPublicMediaUrl(value.coverUrl) && isPublicMediaUrl(voice.url) && typeof voice.enabled === 'boolean'
-    && (voice.enabled ? voice.url !== '' : voice.url === '')
-    && (value.publishedVersion === undefined || isNonNegativeInteger(value.publishedVersion))
-    && (value.modules === undefined || (Array.isArray(value.modules) && value.modules.length <= 40 && value.modules.every(isManagedIssueModule)));
 }
 
 export function isManagedIssueModule(value: unknown): value is ManagedIssueModule {
@@ -506,44 +468,6 @@ export function isMigrationStatus(value: unknown): value is MigrationStatus {
       && isBoundedText(latestApplied.appliedAt, 64, 1)));
 }
 
-export function isIssueDashboardConsistent(summary: unknown, issuesValue: unknown, homeValue: unknown): summary is IssueLifecycle {
-  if (!isIssueLifecycle(summary) || !isManagedIssueList(issuesValue) || !isPublicHome(homeValue)) return false;
-  const issues = issuesValue;
-  const publishedIssues = issues.filter((issue) => issue.status === 'published');
-  const publishedIssue = publishedIssues[0] ?? null;
-  const publicIssue = homeValue.issue;
-  return summary.draftCount === issues.filter((issue) => issue.status === 'draft').length
-    && summary.publishedCount === publishedIssues.length
-    && summary.archivedCount === issues.filter((issue) => issue.status === 'archived').length
-    && summary.publishedCode === (publishedIssue?.publishedCode ?? null)
-    && summary.publishedUpdatedAt === (publishedIssue?.updatedAt ?? null)
-    && homeValue.question === (publishedIssue?.publishedQuestion ?? '')
-    && (publicIssue?.code ?? null) === (publishedIssue?.publishedCode ?? null)
-    && (publicIssue?.label ?? null) === (publishedIssue?.publishedLabel ?? null)
-    && (publicIssue?.month ?? null) === (publishedIssue?.publishedMonth ?? null)
-    && (publicIssue?.theme ?? null) === (publishedIssue?.publishedTheme ?? null)
-    && (publicIssue?.question ?? null) === (publishedIssue?.publishedQuestion ?? null)
-    && (publicIssue?.labelRichText ?? '') === (publishedIssue?.publishedLabelRichText ?? '')
-    && (publicIssue?.monthRichText ?? '') === (publishedIssue?.publishedMonthRichText ?? '')
-    && (publicIssue?.themeRichText ?? '') === (publishedIssue?.publishedThemeRichText ?? '')
-    && (publicIssue?.questionRichText ?? '') === (publishedIssue?.publishedQuestionRichText ?? '')
-    && (publicIssue?.microVoiceTitle ?? null) === (publishedIssue?.publishedMicroVoiceTitle ?? null)
-    && (publicIssue?.microVoiceDuration ?? null) === (publishedIssue?.publishedMicroVoiceDuration ?? null)
-    && (publicIssue?.homeMetaRichText ?? '') === (publishedIssue?.publishedHomeMetaRichText ?? '')
-    && (publicIssue?.homeMetaFontSize ?? 16) === (publishedIssue?.publishedHomeMetaFontSize ?? 16)
-    && (publicIssue?.homeMetaColor ?? '') === (publishedIssue?.publishedHomeMetaColor ?? '')
-    && (publicIssue?.homeCoverCaptionLeft ?? '') === (publishedIssue?.publishedHomeCoverCaptionLeft ?? '')
-    && (publicIssue?.homeCoverCaptionLeftRichText ?? '') === (publishedIssue?.publishedHomeCoverCaptionLeftRichText ?? '')
-    && (publicIssue?.homeCoverCaptionRight ?? '') === (publishedIssue?.publishedHomeCoverCaptionRight ?? '')
-    && (publicIssue?.homeCoverCaptionRightRichText ?? '') === (publishedIssue?.publishedHomeCoverCaptionRightRichText ?? '')
-    && homeValue.microVoice.title === (publishedIssue?.publishedMicroVoiceTitle ?? '')
-    && homeValue.microVoice.duration === (publishedIssue?.publishedMicroVoiceDuration ?? '')
-    // Media URLs are signed independently and may be temporarily unavailable
-    // even when a published snapshot references an object. That must not make
-    // otherwise-consistent issue metadata fail the whole dashboard refresh.
-    && typeof homeValue.coverUrl === 'string'
-    && typeof homeValue.microVoice.enabled === 'boolean';
-}
 
 export function isManagedObservation(value: unknown): value is ManagedObservation {
   if (!isRecord(value)) return false;

@@ -1,5 +1,5 @@
 import { apiErrorMessage, request } from '../../utils/request';
-import { isPublicHomeContent } from '../../utils/content';
+import { DEFAULT_JOURNAL_INTRODUCTION, isPublicHomeContent, journalHomeModules, journalIssueHeading } from '../../utils/content';
 import type { PublicHomeContent, PublicHomeModule } from '../../utils/content';
 import { enableShareMenu, shareCard, shareTimelineCard } from '../../utils/share';
 import { buildMicroVoice } from '../../utils/micro-voice';
@@ -31,7 +31,6 @@ const emptyIssue: HomeIssue = {
 };
 // 首页第一栏排成「当期策展 / ISSUE 02 / SEPTEMBER 2026 · 英文刊期标识」三行。
 const ISSUE_KICKER = '当期策展';
-const DEFAULT_HOME_INTRODUCTION = '记录女性的真实经历，也邀请你观察自己的生活';
 const HOME_CONTENT_CACHE_KEY = 'myriad_she_home_content_cache_v1';
 // Audio and video URLs are signed, so local page data may be reused for at most 45 minutes.
 const HOME_CONTENT_CACHE_TTL_MS = 45 * 60 * 1000;
@@ -39,7 +38,6 @@ interface HomeContentCache {
   savedAt: number;
   data: PublicHomeContent;
 }
-const EDITION_TAGLINE = 'A CURATED EDITION';
 const emptyIssueHeader = {
   kicker: ISSUE_KICKER,
   kickerHtml: richTextHtml('', ISSUE_KICKER),
@@ -47,10 +45,6 @@ const emptyIssueHeader = {
   numberHtml: '',
   edition: '',
   editionHtml: '',
-};
-const englishMonthNames: Record<string, string> = {
-  JAN: 'JANUARY', FEB: 'FEBRUARY', MAR: 'MARCH', APR: 'APRIL', MAY: 'MAY', JUN: 'JUNE',
-  JUL: 'JULY', AUG: 'AUGUST', SEP: 'SEPTEMBER', SEPT: 'SEPTEMBER', OCT: 'OCTOBER', NOV: 'NOVEMBER', DEC: 'DECEMBER',
 };
 
 function readHomeContentCache(): PublicHomeContent | null {
@@ -102,50 +96,6 @@ function withModuleHtml(module: PublicHomeModule): PublicHomeModule {
     storyActionTitleHtml: richTextHtml(module.storyActionTitleRichText, module.storyActionTitle, ''),
     bylineHtml: richTextHtml(module.bylineRichText, module.byline, ''),
   };
-}
-
-function combineCoverAndOpener(modules: PublicHomeModule[]) {
-  const result: PublicHomeModule[] = [];
-  const coverIndex = modules.findIndex((module) => module.type === 'coverStory' || module.type === 'cover');
-  const openerIndex = modules.findIndex((module) => module.type === 'opener');
-  if (coverIndex >= 0 && openerIndex >= 0) {
-    const cover = modules[coverIndex];
-    const opener = modules[openerIndex];
-    const combined: PublicHomeModule = {
-      ...cover,
-      ...opener,
-      id: cover.id,
-      type: 'coverStory',
-      order: Math.min(cover.order, opener.order),
-      enabled: cover.enabled || opener.enabled,
-      imageUrl: cover.imageUrl || '',
-      imageObjectKey: cover.imageObjectKey || '',
-      altText: cover.altText || '',
-      captionLeft: cover.captionLeft || '',
-      captionLeftRichText: cover.captionLeftRichText || '',
-      captionRight: cover.captionRight || '',
-      captionRightRichText: cover.captionRightRichText || '',
-      eyebrow: opener.eyebrow || '本期主题',
-      eyebrowRichText: opener.eyebrowRichText || '',
-      title: opener.title || '',
-      titleRichText: opener.titleRichText || '',
-      titleFontSize: opener.titleFontSize || 72,
-      titleColor: opener.titleColor || '#59483d',
-      body: opener.body || '',
-      bodyRichText: opener.bodyRichText || '',
-      bodyFontSize: opener.bodyFontSize || 30,
-      bodyColor: opener.bodyColor || '#40362f',
-      byline: cover.byline || '策展与编辑 · MYRIAD SHE',
-      bylineRichText: cover.bylineRichText || '',
-    };
-    modules.forEach((module, index) => {
-      if (index === coverIndex) result.push(combined);
-      else if (index !== openerIndex) result.push(module);
-    });
-  } else {
-    result.push(...modules);
-  }
-  return result.sort((left, right) => left.order - right.order);
 }
 
 function presentHomeModules(modules: PublicHomeModule[], issue: HomeIssue) {
@@ -243,42 +193,24 @@ function textValue(value: unknown) {
   return typeof value === 'string' && value.trim() ? value : '';
 }
 
-// 英文刊期按杂志排印展开缩写（SEP 2026 → SEPTEMBER 2026）；中文月份写法保持原样。
-function expandIssueMonth(value: string) {
-  return value.toUpperCase().replace(
-    /(^|[^A-Z])(SEPT|SEP|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|OCT|NOV|DEC)\.?(?![A-Z])/g,
-    (_match, prefix: string, month: string) => `${prefix}${englishMonthNames[month] || month}`,
-  );
-}
-
-function buildIssueHeader(modules: PublicHomeModule[], issue: HomeIssue) {
-  const meta = modules.find((module) => module.type === 'issueMeta');
-  const label = textValue(meta?.eyebrow) || textValue(issue.label);
-  const labelRichText = textValue(meta?.eyebrowRichText) || textValue(issue.labelRichText);
-  const codeDigits = textValue(issue.code).match(/(\d+)/);
-  const number = (label || (codeDigits ? `ISSUE ${codeDigits[1].padStart(2, '0')}` : '')).toUpperCase();
-  const month = textValue(meta?.month) || textValue(issue.month);
-  const monthRichText = textValue(meta?.monthRichText) || textValue(issue.monthRichText);
-  const monthText = month ? expandIssueMonth(month) : '';
-  const editionText = meta?.edition === undefined ? EDITION_TAGLINE : textValue(meta.edition);
-  const edition = [monthText, editionText].filter(Boolean).join(' · ');
-  const editionSuffix = editionText ? `${monthText ? ' · ' : ''}${editionText}` : '';
+function buildIssueHeader(heading: ReturnType<typeof journalIssueHeading>) {
+  const edition = [heading.month, heading.edition].filter(Boolean).join(' · ');
   return {
     kicker: ISSUE_KICKER,
     kickerHtml: richTextHtml('', ISSUE_KICKER),
-    number,
-    numberHtml: richTextHtml(labelRichText, number, number),
+    number: heading.number,
+    numberHtml: richTextHtml(heading.numberRichText, heading.number, heading.number),
     edition,
     editionHtml: edition
-      ? (monthRichText
-        ? richTextWithSuffixHtml(monthRichText, monthText || editionText, edition, editionSuffix)
+      ? (heading.monthRichText
+        ? richTextWithSuffixHtml(heading.monthRichText, heading.month || heading.edition, edition, heading.editionSuffix)
         : richTextHtml('', edition))
       : '',
   };
 }
 
 Page({
-  data: { updateAvailable: false, refreshError: '', editorialRevealed: {} as Record<string, boolean>, imagesReady: {} as Record<string, boolean>, loading: true, contentVisible: false, statusBarHeight: 0, brandPopup: null as BrandPopupConfig | null, homeIntroduction: DEFAULT_HOME_INTRODUCTION, issue: emptyIssue, issueHeader: { ...emptyIssueHeader }, question: '', coverUrl: '', microVoice: null as PublicHomeContent['microVoice'] | null, sections: [] as string[], modules: [] as PublicHomeModule[], contentsEntries: [] as HomeContentsEntry[], hasModules: false, error: '', bufferingAudioId: '', audioErrorId: '', audioPlaybackError: '', playingAudioId: '', activeAudioId: '', audioSeeking: false, audioCurrentTime: 0, audioDuration: 0, audioCurrentTimeLabel: '00:00', audioDurationLabel: '00:00', audioProgressPercent: 0 },
+  data: { updateAvailable: false, refreshError: '', editorialRevealed: {} as Record<string, boolean>, imagesReady: {} as Record<string, boolean>, loading: true, contentVisible: false, statusBarHeight: 0, brandPopup: null as BrandPopupConfig | null, homeIntroduction: DEFAULT_JOURNAL_INTRODUCTION, issue: emptyIssue, issueHeader: { ...emptyIssueHeader }, question: '', coverUrl: '', microVoice: null as PublicHomeContent['microVoice'] | null, sections: [] as string[], modules: [] as PublicHomeModule[], contentsEntries: [] as HomeContentsEntry[], hasModules: false, error: '', bufferingAudioId: '', audioErrorId: '', audioPlaybackError: '', playingAudioId: '', activeAudioId: '', audioSeeking: false, audioCurrentTime: 0, audioDuration: 0, audioCurrentTimeLabel: '00:00', audioDurationLabel: '00:00', audioProgressPercent: 0 },
   requestGeneration: 0,
   contentRequestInFlight: false,
   currentContentSignature: '',
@@ -362,9 +294,7 @@ Page({
   },
   applyHomeContent(data: PublicHomeContent) {
     this.currentContentSignature = homeContentSignature(data);
-    const supported = new Set(['issueMeta', 'coverStory', 'cover', 'opener', 'story', 'storyAction', 'image', 'quote', 'audio', 'question', 'observationAction', 'sharedPracticeAction', 'contents', 'archive', 'brandFooter']);
-    const orderedModules = (data.modules || []).filter((module) => module.enabled && supported.has(module.type)).sort((left, right) => left.order - right.order);
-    const combinedModules = combineCoverAndOpener(orderedModules);
+    const combinedModules = journalHomeModules(data.modules || []);
     const issue = data.issue ? { ...data.issue } : emptyIssue;
     const sameIssue = this.data.issue.code === issue.code;
     if (sameIssue && mediaIdentity(issue.homeBackgroundUrl) === mediaIdentity(this.data.issue.homeBackgroundUrl)) issue.homeBackgroundUrl = this.data.issue.homeBackgroundUrl;
@@ -382,8 +312,8 @@ Page({
       const next = nextTracks.find((track) => track.videoId === this.activeVideoId);
       if (!next || mediaIdentity(previous?.videoUrl) !== mediaIdentity(next.videoUrl)) this.stopVideoPlayback();
     }
-    const meta = orderedModules.find((module) => module.type === 'issueMeta');
-    const homeIntroduction = typeof meta?.introduction === 'string' ? meta.introduction : DEFAULT_HOME_INTRODUCTION;
+    const meta = combinedModules.find((module) => module.type === 'issueMeta');
+    const heading = journalIssueHeading(meta, issue);
     // Preserve completed reveals during background refresh; a new issue starts fresh.
     const editorialRevealed = sameIssue ? this.data.editorialRevealed : {};
     const imagesReady: Record<string, boolean> = {};
@@ -393,7 +323,7 @@ Page({
     });
     // Patch changed rows in place; unchanged rows retain native image/layout state.
     const coverUrl = sameIssue && mediaIdentity(data.coverUrl) === mediaIdentity(this.data.coverUrl) ? this.data.coverUrl : data.coverUrl;
-    const next: Record<string, unknown> = { ...data, coverUrl, issue, homeIntroduction, issueHeader: buildIssueHeader(modules, issue), editorialRevealed, imagesReady, contentsEntries: buildContentsEntries(modules, issue), hasModules: modules.length > 0, contentVisible: true, loading: false, error: '', refreshError: '', updateAvailable: false };
+    const next: Record<string, unknown> = { ...data, coverUrl, issue, homeIntroduction: heading.introduction, issueHeader: buildIssueHeader(heading), editorialRevealed, imagesReady, contentsEntries: buildContentsEntries(modules, issue), hasModules: modules.length > 0, contentVisible: true, loading: false, error: '', refreshError: '', updateAvailable: false };
     delete next.modules;
     if (sameIssue && this.data.modules.length === modules.length && modules.every((module, index) => module.id === this.data.modules[index].id)) {
       modules.forEach((module, index) => {
