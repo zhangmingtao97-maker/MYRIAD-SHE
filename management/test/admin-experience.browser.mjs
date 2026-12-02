@@ -512,8 +512,9 @@ try {
   await notificationPanel.waitFor({ state: 'detached' });
   await notificationTrigger.click();
   await notificationPanel.waitFor();
-  await page.locator('.admin-notification-backdrop').click({ position: { x: 8, y: 8 } });
+  await page.mouse.click(8, page.viewportSize().height - 8);
   await notificationPanel.waitFor({ state: 'detached' });
+  assert.equal(await notificationTrigger.getAttribute('aria-expanded'), 'false');
   const workspaceAccount = page.getByRole('button', { name: /管理工作空间/ });
   await workspaceAccount.click();
   const workspaceMenu = page.getByRole('menu', { name: '管理工作空间账号菜单' });
@@ -1264,7 +1265,7 @@ try {
   await page.locator('.admin-notification-trigger').click();
   await page.locator('.admin-notification-panel').waitFor();
   await noOverflow('375px notifications');
-  await page.keyboard.press('Escape');
+  await page.mouse.click(8, page.viewportSize().height - 8);
   await page.locator('.admin-notification-panel').waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole('button', { name: '收起侧边导航', exact: true }).click();

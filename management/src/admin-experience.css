@@ -75,7 +75,8 @@
 .operations-workspace .observation-row.privacy-head > span:last-child { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 4px 12px; }
 .operations-workspace .observation-row.privacy-head > span:last-child > :is(span, small) { grid-column: 1; overflow-wrap: anywhere; }
 .operations-workspace .observation-row.privacy-head > span:last-child > button { grid-column: 2; grid-row: 1 / span 2; }
-.topbar { align-items: center; gap: 24px; background: var(--bg); backdrop-filter: blur(14px); }
+/* Keep the fixed menu backdrops relative to the viewport. */
+.topbar { align-items: center; gap: 24px; background: var(--bg); }
 .topbar-title { min-width: 0; animation: admin-title-in 280ms var(--admin-ease) backwards; }
 .topbar-title .eyebrow { font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; color: #7a7772; letter-spacing: .12em; }
 .topbar-title h1 { letter-spacing: -.035em; line-height: 1.4; }
@@ -433,7 +434,7 @@
   .nav-collapsed .dashboard-tab .nav-chevron { display: block; }
   .dashboard-subtab { min-height: 40px; }
   .dashboard-subtab::after { display: none; }
-  .topbar { gap: 14px; backdrop-filter: none; }
+  .topbar { gap: 14px; }
   .topbar > .topbar-actions { width: auto; margin-left: auto; }
   .admin-command-trigger > span { display: none; }
   .admin-command-trigger { width: 40px; padding: 10px; }
