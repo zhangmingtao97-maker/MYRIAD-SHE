@@ -32,8 +32,6 @@ import { AdminDiscussionReportController } from './admin/admin-discussion-report
 import { AdminDiscussionRestrictionController } from './admin/admin-discussion-restriction.controller';
 import { AdminNotificationController } from './admin/admin-notification.controller';
 import { AdminNotificationService } from './admin/admin-notification.service';
-import { AdminModuleStateController } from './admin/admin-module-state.controller';
-import { AdminModuleStateService } from './admin/admin-module-state.service';
 import { DiscussionReplyNotificationService } from './discussion/discussion-reply-notification.service';
 import { DiscussionSubscriptionController } from './discussion/discussion-subscription.controller';
 import { DiscussionAccessController } from './discussion/discussion-access.controller';
@@ -47,7 +45,7 @@ import { DiscussionSupportSettingsController } from './discussion/discussion-sup
       useFactory: (config: ConfigService) => ({ secret: config.get('JWT_ACCESS_SECRET') }),
     }),
   ],
-  controllers: [HealthController, AuthController, ContentController, DiscussionPageController, LegalDocumentsController, ObservationController, DiscussionContributionController, DiscussionReportController, DiscussionSubscriptionController, DiscussionAccessController, DiscussionSupportSettingsController, UserController, ShippingAddressController, AdminObservationController, AdminDiscussionContributionController, AdminDiscussionReportController, AdminDiscussionRestrictionController, AdminAuditController, AdminPrivacyController, AdminSystemController, AdminManagementController, AdminNotificationController, AdminModuleStateController],
-  providers: [ShippingAddressService, DatabaseService, AuthService, AdminAuthGuard, UserAuthGuard, StorageService, RedisService, AuditService, PrivacyService, DataEncryptionService, AdminNotificationService, DiscussionReplyNotificationService, AdminModuleStateService],
+  controllers: [HealthController, AuthController, ContentController, DiscussionPageController, LegalDocumentsController, ObservationController, DiscussionContributionController, DiscussionReportController, DiscussionSubscriptionController, DiscussionAccessController, DiscussionSupportSettingsController, UserController, ShippingAddressController, AdminObservationController, AdminDiscussionContributionController, AdminDiscussionReportController, AdminDiscussionRestrictionController, AdminAuditController, AdminPrivacyController, AdminSystemController, AdminManagementController, AdminNotificationController],
+  providers: [ShippingAddressService, DatabaseService, AuthService, AdminAuthGuard, UserAuthGuard, StorageService, RedisService, AuditService, PrivacyService, DataEncryptionService, AdminNotificationService, DiscussionReplyNotificationService],
 })
 export class AppModule {}

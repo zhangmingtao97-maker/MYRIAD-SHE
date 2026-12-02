@@ -217,6 +217,8 @@ Page({
       { key: 'season' as ObservationMethod, title: '从四时气韵开始', description: '从生日、生命牌与季节变化进入观察。' },
     ],
     answers: { situation: '', body: '', need: '', nextAction: '', birthDate: '', experience: '', season: '', seasonNote: '', seasonStates: '', seasonStatesDetail: '', seasonInsight: '', keepUnderstanding: '', rejectUnderstanding: '', sevenDayAction: '' },
+    syncFailure: '' as '' | 'auth' | 'network' | 'other',
+    offline: false,
   },
   autosaveTimer: null as ReturnType<typeof setTimeout> | null,
   autosavePromise: null as Promise<boolean> | null,
@@ -230,6 +232,13 @@ Page({
   cardViewRecorded: false,
   accountOperationGeneration: 0,
   knownAuthGeneration: 0,
+  draftOwnerId: '',
+  pageVisible: false,
+  leaveDialogOpen: false,
+  leaveWarningEnabled: false,
+  rejectedAccessToken: '',
+  finalSaveAwaitingRetry: false,
+  networkListener: null as ((status: { isConnected: boolean }) => void) | null,
   seasonPausedUnsubscribe: null as (() => void) | null,
   isCurrentAccountOperation(operationGeneration: number, authGeneration: number) {
     return operationGeneration === this.accountOperationGeneration
@@ -243,6 +252,14 @@ Page({
       if (paused !== this.data.seasonPaused) this.setData({ seasonPaused: paused });
     });
     this.knownAuthGeneration = app.globalData.authGeneration;
+    this.draftOwnerId = app.globalData.userId;
+    if (typeof wx.onNetworkStatusChange === 'function' && typeof wx.offNetworkStatusChange === 'function') {
+      this.networkListener = ({ isConnected }) => {
+        this.setData({ offline: !isConnected });
+        if (isConnected && this.pageVisible && this.data.syncFailure === 'network') this.resumePendingSync();
+      };
+      wx.onNetworkStatusChange(this.networkListener);
+    }
     void this.loadObservationCopy();
     if (app.globalData.accountDeleted) {
       this.showAccountDeleted();
@@ -331,6 +348,7 @@ Page({
     }
   },
   onShow() {
+    this.pageVisible = true;
     this.syncSeasonPaused();
     const seasonGuideRead = hasReadSeasonGuide();
     if (seasonGuideRead !== this.data.seasonGuideRead) this.setData({ seasonGuideRead });
@@ -338,8 +356,13 @@ Page({
       this.showAccountDeleted();
       return;
     }
-    if (this.knownAuthGeneration !== app.globalData.authGeneration) this.resetAfterAccountRecreation();
+    const userId = app.globalData.userId;
+    if (this.knownAuthGeneration !== app.globalData.authGeneration
+      || (userId && this.draftOwnerId && userId !== this.draftOwnerId)) this.resetAfterAccountRecreation();
     if (this.data.accountDeleted) this.resetAfterAccountRecreation();
+    if (userId) this.draftOwnerId = userId;
+    this.updateLeaveWarning();
+    this.resumePendingSync();
   },
   resetAfterAccountRecreation() {
     if (this.autosaveTimer) clearTimeout(this.autosaveTimer);
@@ -349,6 +372,9 @@ Page({
     this.autosavePromise = null;
     this.cloudRevision = 0;
     this.knownAuthGeneration = app.globalData.authGeneration;
+    this.draftOwnerId = app.globalData.userId;
+    this.finalSaveAwaitingRetry = false;
+    this.setData({ syncFailure: '' });
     this.contextGeneration += 1;
     this.restoreGeneration += 1;
     this.draftRevision += 1;
@@ -362,6 +388,11 @@ Page({
     this.autosavePromise = null;
     this.cloudRevision = 0;
     this.knownAuthGeneration = app.globalData.authGeneration;
+    this.draftOwnerId = '';
+    this.finalSaveAwaitingRetry = false;
+    this.setData({ syncFailure: '' });
+    wx.disableAlertBeforeUnload?.();
+    this.leaveWarningEnabled = false;
     this.contextGeneration += 1;
     this.restoreGeneration += 1;
     this.draftRevision += 1;
@@ -629,6 +660,7 @@ Page({
     }, {});
   },
   scheduleAutosave() {
+    this.updateLeaveWarning();
     if (this.autosaveTimer) clearTimeout(this.autosaveTimer);
     this.autosaveTimer = setTimeout(() => {
       this.autosaveTimer = null;
@@ -643,6 +675,11 @@ Page({
     if (this.data.conflict) return false;
     if (this.autosavePromise) return this.autosavePromise;
     if (this.data.phase !== 'form' || !this.data.selected || this.data.syncState !== 'pending') return true;
+    if (this.finalSaveAwaitingRetry) return false;
+    if (this.data.offline) {
+      this.setData({ syncState: 'error', syncFailure: 'network', error: '网络已断开，改动仍在当前页面，联网后将重试。' });
+      return false;
+    }
     if (this.data.issueLoading) {
       this.scheduleAutosave();
       return false;
@@ -668,7 +705,8 @@ Page({
           this.showAccountDeleted();
           return false;
         }
-        this.setData({ observationId: result.id, syncState: this.draftRevision === revision ? 'saved' : 'pending' });
+        this.setData({ observationId: result.id, syncFailure: '', syncState: this.draftRevision === revision ? 'saved' : 'pending' });
+        this.updateLeaveWarning();
         return true;
       } catch (caught) {
         if (!this.isCurrentAccountOperation(operationGeneration, authGeneration)) {
@@ -679,15 +717,7 @@ Page({
           this.showAccountDeleted();
           return false;
         }
-        const conflict = caught instanceof ApiRequestError && caught.code === 'observation_changed';
-        const unauthorized = caught instanceof ApiRequestError && caught.statusCode === 401;
-        this.setData({
-          conflict,
-          syncState: conflict ? 'conflict' : 'error',
-          error: unauthorized
-            ? '登录状态已失效，请回到「我的」重新进入后再保存。'
-            : apiErrorMessage(caught, '暂时无法同步云端，请检查网络后重试。'),
-        });
+        this.reportSyncFailure(caught);
         return false;
       } finally {
         if (autosaveToken === this.autosaveToken) {
@@ -752,6 +782,7 @@ Page({
     } finally {
       if (operationGeneration === this.accountOperationGeneration && authGeneration === app.globalData.authGeneration) {
         this.setData({ advancing: false });
+        this.updateLeaveWarning();
       }
     }
   },
@@ -779,16 +810,18 @@ Page({
     if (app.globalData.accountDeleted) throw new Error('当前云端账户已删除');
     const operationGeneration = this.accountOperationGeneration;
     const authGeneration = app.globalData.authGeneration;
+    this.draftOwnerId ||= app.globalData.userId;
     let id = this.data.observationId;
     let revision = this.cloudRevision || this.data.revision;
     if (!id) {
       const created = await request<CloudObservation | null>('/observations', { method: 'POST', data: {
         method: this.data.selected, issueCode: this.data.issueCode || undefined,
         clientDraftId: this.data.clientDraftId || undefined, answers, status: 'draft',
-      } });
+      } }, this.draftOwnerId);
       if (!this.isCurrentAccountOperation(operationGeneration, authGeneration)) throw new Error('账户状态已变化，请重新操作');
       if (app.globalData.accountDeleted) throw new Error('当前云端账户已删除');
       if (!isCloudObservation(created) || created.method !== this.data.selected) throw new Error('云端草稿未能确认，请重试。');
+      this.draftOwnerId ||= app.globalData.userId;
       id = created.id;
       revision = created.revision;
       this.cloudRevision = created.revision;
@@ -798,7 +831,7 @@ Page({
       // An idempotent create may restore older answers. Do not mark the latest
       // input as synchronized until PATCH confirms those answers were stored.
     }
-    const result = await request<CloudObservation | null>(`/observations/${id}`, { method: 'PATCH', data: { answers, status, revision } });
+    const result = await request<CloudObservation | null>(`/observations/${id}`, { method: 'PATCH', data: { answers, status, revision } }, this.draftOwnerId);
     if (!this.isCurrentAccountOperation(operationGeneration, authGeneration)) throw new Error('账户状态已变化，请重新操作');
     if (app.globalData.accountDeleted) throw new Error('当前云端账户已删除');
     if (!isCloudObservation(result) || result.id !== id || result.method !== this.data.selected || result.status !== status) {
@@ -810,6 +843,11 @@ Page({
   },
   async saveCloudDraft(final: boolean): Promise<boolean> {
     if (this.data.saving) return false;
+    this.finalSaveAwaitingRetry = final;
+    if (this.data.offline) {
+      this.reportSyncFailure(new ApiRequestError('网络已断开，改动仍在当前页面。', 0, 'offline'));
+      return false;
+    }
     const operationGeneration = this.accountOperationGeneration;
     const authGeneration = app.globalData.authGeneration;
     this.setData({ saving: true, error: '' });
@@ -824,7 +862,9 @@ Page({
         this.showAccountDeleted();
         return false;
       }
-      this.setData({ observationId: result.id, saving: false, syncState: 'saved', phase: final ? 'done' : 'form', editingSaved: final ? false : this.data.editingSaved });
+      this.finalSaveAwaitingRetry = false;
+      this.setData({ observationId: result.id, saving: false, syncFailure: '', syncState: 'saved', phase: final ? 'done' : 'form', editingSaved: final ? false : this.data.editingSaved });
+      this.updateLeaveWarning();
     if (final && result.id) {
       // 保存完成即展示记录详情（替换本页，返回键直接回到上层）
       wx.redirectTo({
@@ -842,14 +882,65 @@ Page({
         this.showAccountDeleted();
         return false;
       }
-      const conflict = caught instanceof ApiRequestError && caught.code === 'observation_changed';
-      this.setData({ saving: false, conflict, syncState: conflict ? 'conflict' : 'error', error: apiErrorMessage(caught, '暂时无法同步云端，请检查网络后重试。') });
+      this.setData({ saving: false });
+      this.reportSyncFailure(caught);
       return false;
     }
   },
   retrySave() {
     if (app.globalData.accountDeleted || this.data.saving || this.data.advancing || this.data.conflict || this.data.syncState !== 'error') return;
-    void this.saveCloudDraft(this.data.step === 3);
+    if (this.data.syncFailure === 'auth') {
+      if (this.resumePendingSync()) return;
+      const pages = getCurrentPages();
+      if (pages[pages.length - 1]?.route !== 'pages/login/index') wx.navigateTo({ url: '/pages/login/index' });
+      return;
+    }
+    if (this.finalSaveAwaitingRetry) {
+      void this.next();
+      return;
+    }
+    this.setData({ syncState: 'pending', error: '' });
+    void this.flushAutosave();
+  },
+  reportSyncFailure(caught: unknown) {
+    const apiError = caught instanceof ApiRequestError ? caught : null;
+    if (apiError?.code === 'request_account_changed') {
+      this.resetAfterAccountRecreation();
+      this.updateLeaveWarning();
+      wx.showToast({ title: '登录账号已变更，请重新开始观察', icon: 'none' });
+      return;
+    }
+    const conflict = apiError?.code === 'observation_changed';
+    const errMsg = caught && typeof caught === 'object' ? (caught as { errMsg?: unknown }).errMsg : undefined;
+    const requestFailed = typeof errMsg === 'string' && /^request:fail\b/i.test(errMsg);
+    const networkFailed = this.data.offline || apiError?.statusCode === 0 || requestFailed;
+    const syncFailure = apiError?.statusCode === 401 ? 'auth' : networkFailed ? 'network' : 'other';
+    if (syncFailure === 'auth') this.rejectedAccessToken = app.globalData.accessToken;
+    this.setData({
+      conflict,
+      syncFailure,
+      syncState: conflict ? 'conflict' : 'error',
+      error: syncFailure === 'auth'
+        ? '请重新登录后继续同步，改动仍在当前页面。'
+        : apiErrorMessage(caught, '暂时无法同步云端，请检查网络后重试。'),
+    });
+    this.updateLeaveWarning();
+  },
+  resumePendingSync() {
+    if (this.data.phase !== 'form' || this.data.offline || this.data.conflict || this.data.saving || this.data.advancing) return false;
+    const { userId, accessToken, accessTokenExpiresAt } = app.globalData;
+    if (!accessToken || !userId || accessTokenExpiresAt <= Date.now() + 60_000 || (this.draftOwnerId && this.draftOwnerId !== userId)) return false;
+    if (this.data.syncFailure === 'auth' && accessToken === this.rejectedAccessToken) return false;
+    const recoverable = this.data.syncState === 'error' && ['network', 'auth'].includes(this.data.syncFailure);
+    if (!recoverable && this.data.syncState !== 'pending') return false;
+    this.draftOwnerId = userId;
+    if (this.finalSaveAwaitingRetry) {
+      this.setData({ syncState: 'error', syncFailure: 'other', error: '请点击重试同步，确认完成本次保存。' });
+      return true;
+    }
+    this.setData({ syncState: 'pending', error: '' });
+    void this.flushAutosave();
+    return true;
   },
   async readLatestObservation(): Promise<CloudObservation> {
     const operationGeneration = this.accountOperationGeneration;
@@ -920,6 +1011,8 @@ Page({
             ...realityStageView(this.data.observationCopy, restoredStep),
           });
           this.cloudRevision = record.revision;
+          this.finalSaveAwaitingRetry = false;
+          this.updateLeaveWarning();
         } catch (caught) {
           if (!this.isCurrentAccountOperation(operationGeneration, authGeneration)) {
             if (app.globalData.accountDeleted) this.showAccountDeleted();
@@ -983,6 +1076,7 @@ Page({
     if (draftPositions.size > 20) draftPositions.delete(draftPositions.keys().next().value!);
   },
   onHide() {
+    this.pageVisible = false;
     this.rememberDraftPosition();
     if (this.data.seasonGuideOpen) this.setData({ seasonGuideOpen: false });
     if (this.autosaveTimer) {
@@ -992,19 +1086,52 @@ Page({
     if (!app.globalData.accountDeleted && this.data.phase === 'form' && this.data.syncState === 'pending') void this.flushAutosave().then(() => this.rememberDraftPosition());
   },
   onUnload() {
+    this.pageVisible = false;
+    if (this.networkListener) wx.offNetworkStatusChange?.(this.networkListener);
+    this.networkListener = null;
     this.rememberDraftPosition();
     this.seasonPausedUnsubscribe?.();
     this.seasonPausedUnsubscribe = null;
-    if (!app.globalData.accountDeleted && this.data.phase === 'form' && this.data.syncState === 'pending') void this.flushAutosave();
+    if (this.autosaveTimer) clearTimeout(this.autosaveTimer);
+    this.autosaveTimer = null;
+    this.accountOperationGeneration += 1;
+    this.autosaveToken += 1;
   },
   viewSavedRecord() {
     if (app.globalData.accountDeleted || !this.data.observationId) return;
     wx.navigateTo({ url: `/pages/observation-detail/index?id=${encodeURIComponent(this.data.observationId)}` });
   },
-  handleBack() {
+  hasUnsyncedDraft() {
+    return this.data.phase === 'form' && (this.data.saving || this.data.advancing
+      || ['pending', 'saving', 'error', 'conflict'].includes(this.data.syncState));
+  },
+  updateLeaveWarning() {
+    const enabled = this.hasUnsyncedDraft();
+    if (enabled === this.leaveWarningEnabled) return;
+    this.leaveWarningEnabled = enabled;
+    if (enabled) wx.enableAlertBeforeUnload?.({ message: '还有改动未保存到云端，离开后这些改动可能丢失。' });
+    else wx.disableAlertBeforeUnload?.();
+  },
+  leaveObservation() {
+    wx.disableAlertBeforeUnload?.();
+    this.leaveWarningEnabled = false;
     const pages = getCurrentPages();
-    if (pages.length > 1) wx.navigateBack({ delta: 1 });
-    else wx.switchTab({ url: '/pages/home/index' });
+    const fail = () => this.updateLeaveWarning();
+    if (pages.length > 1) wx.navigateBack({ delta: 1, fail });
+    else wx.switchTab({ url: '/pages/home/index', fail });
+  },
+  handleBack() {
+    if (!this.hasUnsyncedDraft()) return this.leaveObservation();
+    if (this.leaveDialogOpen) return;
+    this.leaveDialogOpen = true;
+    wx.showModal({
+      title: '还有改动待同步',
+      content: '离开后，尚未保存到云端的内容可能丢失。',
+      confirmText: '仍要离开',
+      cancelText: '继续填写',
+      success: ({ confirm }) => { if (confirm) this.leaveObservation(); },
+      complete: () => { this.leaveDialogOpen = false; },
+    });
   },
   restart() {
     if (app.globalData.accountDeleted || this.data.saving || this.data.advancing || this.autosavePromise) return;

@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ExecutionContext, ForbiddenException } from '@nestjs/common';
+import { ExecutionContext, ForbiddenException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import type { JwtService } from '@nestjs/jwt';
 import { AdminAuthGuard } from '../src/auth/admin-auth.guard';
 import { adminModuleIds, effectiveAdminModules, parseAdminModuleOverride } from '../src/auth/admin-permissions';
@@ -15,6 +15,17 @@ function guardFor(role: string, path: string, method = 'GET', passwordChangeRequ
   const context = { switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
   return { guard, context, request };
 }
+
+test('database failure during authorization is retryable without invalidating the session', async () => {
+  const jwt = { verifyAsync: async () => ({ sub: 'staff-id', role: 'content_editor', exp: Math.floor(Date.now() / 1000) + 60 }) };
+  const database = { query: async () => { throw new Error('database unavailable'); } };
+  const context = guardFor('content_editor', '/api/admin/me').context;
+  const guard = new AdminAuthGuard(jwt as unknown as JwtService, database as unknown as DatabaseService);
+  await assert.rejects(guard.canActivate(context), ServiceUnavailableException);
+  const invalidJwt = { verifyAsync: async () => { throw new Error('invalid token'); } };
+  const invalid = new AdminAuthGuard(invalidJwt as unknown as JwtService, database as unknown as DatabaseService);
+  await assert.rejects(invalid.canActivate(context), UnauthorizedException);
+});
 
 test('content editor can edit approved modules but cannot access member data or delete media', async () => {
   const allowed = guardFor('content_editor', '/api/content/daily-objects/manage', 'PATCH');

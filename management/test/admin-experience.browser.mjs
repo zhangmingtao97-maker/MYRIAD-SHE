@@ -211,19 +211,8 @@ try {
   const member = { id: 'member-1', nickname: '林间来信', createdAt: timestamp, status: 'active', birthMonth: 5, birthDay: 18, observationCount: 12, phoneMasked: '138****1234', address: { provinceName: '上海市', cityName: '上海市', countyName: '徐汇区', detailInfo: '测试地址' } };
   const cards = Array.from({ length: 8 }, (_, i) => ({ month: 1, day: i + 1, suit: 'heart', rank: String(i + 2), title: ['温柔的力量', '倾听自己的节奏', '从日常开始'][i % 3], summary: '在熟悉的生活里，找到属于自己的力量。', prompt: '今天，有什么事情值得你慢下来？', theme: '自我观察', note: '保持开放，接纳不同的可能。', sourceNote: '用于日常自我观察的提示。' }));
   const employees = [{ id: 'employee-1', username: 'editor', displayName: '内容编辑', role: 'content_editor', status: 'active', wecomUserId: 'editor-test', modulePermissions: null, createdAt: timestamp, lastLoginAt: timestamp }, { id: 'employee-2', username: 'support', displayName: '会员支持', role: 'support_readonly', status: 'disabled', modulePermissions: null, createdAt: timestamp, lastLoginAt: null }];
-  const moduleStates = {
-    modules: [
-      { moduleId: 'content', label: '内容与期刊', category: '内容', state: 'online', previousState: null, reason: null, updatedBy: null, updatedAt: timestamp, lastActivityAt: null, events24h: 0, legalNextStates: ['maintenance', 'degraded', 'disabled'] },
-      { moduleId: 'community', label: '社区与讨论', category: '用户', state: 'maintenance', previousState: 'online', reason: '计划维护', updatedBy: 'admin:test', updatedAt: timestamp, lastActivityAt: timestamp, events24h: 1, legalNextStates: ['online', 'disabled'] },
-      { moduleId: 'shop', label: '日常之物', category: '业务', state: 'degraded', previousState: 'online', reason: '支付能力受限', updatedBy: 'admin:test', updatedAt: timestamp, lastActivityAt: timestamp, events24h: 1, legalNextStates: ['online', 'maintenance', 'disabled'] },
-      { moduleId: 'database', label: '数据库', category: '基础设施', state: 'disabled', previousState: 'maintenance', reason: '等待迁移完成', updatedBy: 'admin:test', updatedAt: timestamp, lastActivityAt: timestamp, events24h: 1, legalNextStates: ['maintenance'] },
-    ],
-    events: [
-      { id: 'event-1', moduleId: 'community', previousState: 'online', nextState: 'maintenance', reason: '计划维护', actorId: 'admin:test', metadata: { ticket: 'OPS-1' }, createdAt: timestamp },
-    ],
-    summary: { online: 1, maintenance: 1, degraded: 1, disabled: 1 },
-    generatedAt: timestamp,
-  };
+  let healthResponse = 'ok';
+  const healthChecks = [];
   const notificationItems = [
     { id: '00000000-0000-4000-8000-000000000101', eventType: 'observation.saved', title: '收到新的观察记录', content: '有用户完成并保存了一条观察记录。', resourceType: 'observation', resourceId: '00000000-0000-4000-8000-000000000201', createdAt: '2026-11-04T04:30:00Z', isRead: false },
     { id: '00000000-0000-4000-8000-000000000102', eventType: 'user.created', title: '有新用户加入', content: '一位用户已完成首次登录。', resourceType: 'user', resourceId: '00000000-0000-4000-8000-000000000202', createdAt: '2026-11-03T04:30:00Z', isRead: true },
@@ -429,7 +418,14 @@ try {
         daily_objects_brand_popup_alt: { value: '日常之物品牌图测试说明' },
         daily_objects_brand_popup_closable: { value: true },
       });
-      if (path === '/admin/module-states') return send(moduleStates);
+      if (path === '/health') {
+        healthChecks.push(route.request().method());
+        if (healthResponse === 'unavailable') return route.fulfill({ status: 503, body: 'gateway unavailable' });
+        return route.fulfill({ status: healthResponse === 'degraded' ? 503 : 200, json: {
+          status: healthResponse, service: 'myriad-she-api', timestamp,
+          dependencies: { database: 'ok', objectStorage: 'ok', redis: healthResponse === 'degraded' ? 'error' : 'ok' },
+        } });
+      }
       if (path === '/admin/employees') return send(employees);
       if (path === '/content/life-cards/manage') return send({ items: cards });
       if (path === '/content/life-card-views/manage') return send({ items: [{ id: 'view-1', nickname: '林间来信', month: 1, day: 1, suit: 'heart', rank: '2', viewedAt: timestamp }], total: 1 });
@@ -545,11 +541,11 @@ try {
   assert.equal(await trigger.evaluate((el) => el === document.activeElement), true);
   assert.equal(await page.evaluate(() => document.body.style.overflow), '');
 
-  const destinations = ['实践页面', '实践目录', '此刻观察', '共同实践', '日常之物', '期刊列表', '首页策展', '人物故事', '微声音', '本期讨论', '往期策展', '媒体库', '我的页面设置', '关于 MYRIAD SHE', '关于发布历史', '隐私政策', '用户协议', '历史版本', '会员列表', '一起谈谈内容', '一起谈谈权限', '用户举报', '观察记录管理', '隐私申请', '操作记录', '系统设置', '商城开放', '模块状态机', '生命牌文案', '生命牌查看', '员工与权限'];
+  const destinations = ['实践页面', '实践目录', '此刻观察', '共同实践', '日常之物', '期刊列表', '首页策展', '人物故事', '微声音', '本期讨论', '往期策展', '媒体库', '我的页面设置', '关于 MYRIAD SHE', '关于发布历史', '隐私政策', '用户协议', '历史版本', '会员列表', '一起谈谈内容', '一起谈谈权限', '用户举报', '观察记录管理', '隐私申请', '操作记录', '系统设置', '商城开放', '系统运行状态', '生命牌文案', '生命牌查看', '员工与权限'];
   for (const label of destinations) {
     await navigate(label);
     await noOverflow(`desktop ${label}`);
-    if (['首页策展', '实践页面', '会员列表', '操作记录', '系统设置', '商城开放', '模块状态机', '员工与权限'].includes(label)) await page.screenshot({ path: resolve(output, `admin-${({ 首页策展: 'editor', 实践页面: 'practice', 会员列表: 'members', 操作记录: 'audit', 系统设置: 'settings', 商城开放: 'store-settings', 模块状态机: 'module-states', 员工与权限: 'employees' })[label]}-desktop.png`), fullPage: true });
+    if (['首页策展', '实践页面', '会员列表', '操作记录', '系统设置', '商城开放', '系统运行状态', '员工与权限'].includes(label)) await page.screenshot({ path: resolve(output, `admin-${({ 首页策展: 'editor', 实践页面: 'practice', 会员列表: 'members', 操作记录: 'audit', 系统设置: 'settings', 商城开放: 'store-settings', 系统运行状态: 'system-health', 员工与权限: 'employees' })[label]}-desktop.png`), fullPage: true });
   }
   await navigate('实践页面');
   const practiceFooterEditor = page.locator('#practice-content .practice-footer-editor');
@@ -573,28 +569,35 @@ try {
   await sharedPreview.getByText('线下活动说明', { exact: true }).waitFor();
   await page.getByRole('button', { name: '保存该期文案', exact: true }).click();
   await page.getByText('已保存该期文案与线下活动发布状态').waitFor();
-  await navigate('模块状态机');
-  const stateMachinePage = page.locator('#module-state-machine');
-  await stateMachinePage.locator('.module-state-table tbody tr').first().waitFor();
-  assert.equal(await stateMachinePage.locator('.module-state-table tbody tr').count(), 4, 'module state table should render every module');
-  const maintenanceFilter = stateMachinePage.getByRole('button', { name: /^维护中 1 个/ });
-  await maintenanceFilter.click();
-  assert.equal(await maintenanceFilter.getAttribute('aria-pressed'), 'true');
-  assert.equal(await stateMachinePage.locator('.module-state-table tbody tr').count(), 1, 'summary card should filter the table by state');
-  assert.match(await stateMachinePage.locator('#module-list-title').innerText(), /维护中\s*1 个/);
-  await maintenanceFilter.click();
-  assert.equal(await stateMachinePage.locator('.module-state-table tbody tr').count(), 4, 'clicking the active summary card should clear the filter');
-  assert.equal(await stateMachinePage.getByRole('button', { name: '调整状态', exact: true }).count(), 4, 'super admins should see transitions allowed by the backend');
-  await stateMachinePage.getByRole('button', { name: '调整状态', exact: true }).first().click();
-  const transitionDialog = page.getByRole('dialog', { name: '调整模块状态' });
-  await transitionDialog.waitFor();
-  await transitionDialog.getByLabel('变更原因').fill('   ');
-  await transitionDialog.getByRole('button', { name: '确认调整', exact: true }).click();
-  await transitionDialog.getByRole('alert').filter({ hasText: '请填写状态变更原因。' }).waitFor();
-  await page.keyboard.press('Escape');
-  await transitionDialog.waitFor({ state: 'detached' });
-  assert.equal(await page.evaluate(() => document.body.style.overflow), '', 'closing the transition dialog should restore body scrolling');
-  await page.screenshot({ path: resolve(output, 'admin-module-states-desktop.png'), fullPage: true });
+  const checksBeforeOpening = healthChecks.length;
+  await navigate('系统运行状态');
+  const healthPage = page.locator('#system-health');
+  await healthPage.getByRole('heading', { name: '依赖检查正常' }).waitFor();
+  assert.equal(await healthPage.locator('.health-result[data-status="ok"]').count(), 3);
+  assert.equal(await healthPage.locator('time').getAttribute('datetime'), timestamp);
+  assert.equal(healthChecks.length, checksBeforeOpening + 1);
+  assert.equal(await page.getByRole('button', { name: '模块状态机', exact: true }).count(), 0);
+  assert.equal(await healthPage.getByRole('button', { name: '调整状态', exact: true }).count(), 0);
+
+  healthResponse = 'degraded';
+  await healthPage.getByRole('button', { name: '重新检查', exact: true }).click();
+  await healthPage.getByRole('heading', { name: '部分依赖异常' }).waitFor();
+  assert.equal(await healthPage.locator('[data-dependency="redis"] .health-result').innerText(), '异常');
+  assert.equal(await healthPage.locator('.health-result[data-status="ok"]').count(), 2);
+  assert.equal(await healthPage.getByRole('alert').count(), 0, 'a dependency failure report is valid health data');
+
+  healthResponse = 'unavailable';
+  await healthPage.getByRole('button', { name: '重新检查', exact: true }).click();
+  await healthPage.getByRole('alert').getByText('暂时无法读取最新检查结果。下方显示上次结果。').waitFor();
+  assert.equal(await healthPage.locator('.health-result[data-status="unknown"]').count(), 3);
+
+  healthResponse = 'ok';
+  await healthPage.getByRole('button', { name: '重新检查', exact: true }).click();
+  await healthPage.getByRole('heading', { name: '依赖检查正常' }).waitFor();
+  assert.equal(await healthPage.getByRole('alert').count(), 0);
+  assert.ok(healthChecks.every((method) => method === 'GET'), 'system health only reads the probe');
+  await page.screenshot({ path: resolve(output, 'admin-system-health-desktop.png'), fullPage: true });
+
   await navigate('操作记录');
   const auditPage = page.locator('#audit-logs');
   const auditItems = auditPage.locator('.audit-log-item');
@@ -1255,7 +1258,7 @@ try {
         await responsiveRestrictionDialog.getByRole('button', { name: '取消', exact: true }).click();
         await responsiveRestrictionDialog.waitFor({ state: 'detached' });
       }
-      if (width === 375 && ['会员列表', '实践页面', '操作记录', '模块状态机', '员工与权限', '关于 MYRIAD SHE', '生命牌文案', '系统设置', '商城开放'].includes(label)) await page.screenshot({ path: resolve(output, `admin-${({ 会员列表: 'members', 实践页面: 'practice', 操作记录: 'audit', 模块状态机: 'module-states', 员工与权限: 'employees', '关于 MYRIAD SHE': 'about', 生命牌文案: 'life-cards', 系统设置: 'settings', 商城开放: 'store-settings' })[label]}-mobile.png`), fullPage: true });
+      if (width === 375 && ['会员列表', '实践页面', '操作记录', '系统运行状态', '员工与权限', '关于 MYRIAD SHE', '生命牌文案', '系统设置', '商城开放'].includes(label)) await page.screenshot({ path: resolve(output, `admin-${({ 会员列表: 'members', 实践页面: 'practice', 操作记录: 'audit', 系统运行状态: 'system-health', 员工与权限: 'employees', '关于 MYRIAD SHE': 'about', 生命牌文案: 'life-cards', 系统设置: 'settings', 商城开放: 'store-settings' })[label]}-mobile.png`), fullPage: true });
     }
   }
   await page.locator('.admin-notification-trigger').click();
@@ -1284,21 +1287,32 @@ try {
   assert.equal(await limitedMenu.getByRole('option').count(), 4, 'restricted users should see all settings subpages they can access');
   await limitedMenu.getByRole('combobox').fill('员工');
   assert.equal(await limitedMenu.getByRole('option').count(), 0);
-  await limitedMenu.getByRole('combobox').fill('模块状态机');
+  await limitedMenu.getByRole('combobox').fill('系统运行状态');
   assert.equal(await limitedMenu.getByRole('option').count(), 1);
   await limitedMenu.getByRole('option').click();
   await limitedMenu.waitFor({ state: 'detached' });
-  await restricted.locator('#module-state-machine .module-state-table tbody tr').first().waitFor();
-  assert.equal(await restricted.getByRole('button', { name: '调整状态', exact: true }).count(), 0, 'read-only staff must not see transition actions');
-  assert.equal(await restricted.locator('#module-state-machine .module-readonly').count(), 4, 'read-only staff should see an explicit read-only label');
+  const restrictedHealth = restricted.locator('#system-health');
+  await restrictedHealth.getByRole('heading', { name: '依赖检查正常' }).waitFor();
+  assert.equal(await restrictedHealth.locator('.health-result[data-status="ok"]').count(), 3);
+  assert.equal(await restrictedHealth.getByRole('button').count(), 1, 'staff and super admins use the same read-only page');
   await restricted.close();
+
+  const legacyStatus = await browser.newPage();
+  await prepare(legacyStatus, 'super_admin', ['settings']);
+  await legacyStatus.addInitScript(() => {
+    localStorage.setItem('myriad_she_admin_location', JSON.stringify({ section: 'status-machine', contentSection: 'practice' }));
+  });
+  await legacyStatus.goto(url);
+  await legacyStatus.locator('#system-health').getByRole('heading', { name: '依赖检查正常' }).waitFor();
+  assert.equal(requests.some(({ path }) => path.startsWith('/admin/module-states')), false);
+  await legacyStatus.close();
 
   // Older practice APIs may not include the reality-stage copy yet. The editor must fill defaults instead of blocking the page.
   fixtureOmitRealityStages = true;
   const legacyPracticePage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await prepare(legacyPracticePage, 'super_admin', ['practice']);
   await legacyPracticePage.goto(url);
-  await legacyPracticePage.waitForFunction(() => document.querySelector('.dashboard-shell')?.getAttribute('aria-busy') !== 'true');
+  await legacyPracticePage.waitForFunction(() => document.querySelector('.dashboard-shell')?.getAttribute('aria-busy') === 'false');
   await legacyPracticePage.keyboard.press('Control+k');
   const legacyMenu = legacyPracticePage.getByRole('dialog', { name: '快速前往' });
   await legacyMenu.waitFor();
@@ -1332,7 +1346,7 @@ try {
     true,
     'navigation and draft tests must not persist unrelated data',
   );
-  console.log('PASS: 32 authorized destinations, legacy practice API normalization, issue required-field validation and editable edition copy, module state filters/read-only transitions, discussion content/restriction views, aggregate summary counts, 3 responsive viewport sizes, notification interactions, editor drafts, refresh confirmation/failure, dialogs/focus/scroll, command search/keyboard/permissions, sidebar persistence and reduced motion.');
+  console.log('PASS: 32 authorized destinations, legacy practice API normalization, issue required-field validation and editable edition copy, read-only health checks and dependency failure recovery, discussion content/restriction views, aggregate summary counts, 3 responsive viewport sizes, notification interactions, editor drafts, refresh confirmation/failure, dialogs/focus/scroll, command search/keyboard/permissions, sidebar persistence and reduced motion.');
 } finally {
   await browser?.close();
   await server.close();

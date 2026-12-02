@@ -68,6 +68,86 @@ export interface PublicAudioTrack {
   actions?: PublicAudioAction[];
 }
 
+export const DEFAULT_JOURNAL_INTRODUCTION = '记录女性的真实经历，也邀请你观察自己的生活';
+export const DEFAULT_JOURNAL_EDITION = 'A CURATED EDITION';
+
+const journalMonthNames: Record<string, string> = {
+  JAN: 'JANUARY', FEB: 'FEBRUARY', MAR: 'MARCH', APR: 'APRIL', MAY: 'MAY', JUN: 'JUNE',
+  JUL: 'JULY', AUG: 'AUGUST', SEP: 'SEPTEMBER', SEPT: 'SEPTEMBER', OCT: 'OCTOBER', NOV: 'NOVEMBER', DEC: 'DECEMBER',
+};
+
+export function journalIssueHeading(
+  meta: Pick<PublicHomeModule, 'edition' | 'introduction'> & Record<string, unknown> | undefined,
+  issue: Pick<NonNullable<PublicHomeContent['issue']>, 'code' | 'label' | 'labelRichText' | 'month' | 'monthRichText'>,
+) {
+  const text = (value: unknown) => typeof value === 'string' && value.trim() ? value : '';
+  const digits = issue.code.match(/(\d+)/);
+  const number = (text(meta?.eyebrow) || text(issue.label) || (digits ? `ISSUE ${digits[1].padStart(2, '0')}` : '')).toUpperCase();
+  const month = (text(meta?.month) || text(issue.month)).toUpperCase().replace(
+    /(^|[^A-Z])(SEPT|SEP|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|OCT|NOV|DEC)\.?(?![A-Z])/g,
+    (_match, prefix: string, abbreviation: string) => `${prefix}${journalMonthNames[abbreviation] || abbreviation}`,
+  );
+  const edition = meta?.edition === undefined ? DEFAULT_JOURNAL_EDITION : text(meta.edition);
+  return {
+    number,
+    numberRichText: text(meta?.eyebrowRichText) || text(issue.labelRichText),
+    month,
+    monthRichText: text(meta?.monthRichText) || text(issue.monthRichText),
+    edition,
+    editionSuffix: edition ? `${month ? ' · ' : ''}${edition}` : '',
+    introduction: typeof meta?.introduction === 'string' ? meta.introduction : DEFAULT_JOURNAL_INTRODUCTION,
+  };
+}
+
+const supportedJournalHomeModules = new Set([
+  'issueMeta', 'coverStory', 'cover', 'opener', 'story', 'storyAction', 'image', 'quote', 'audio', 'question',
+  'observationAction', 'sharedPracticeAction', 'contents', 'archive', 'brandFooter',
+]);
+
+export function journalHomeModules(source: PublicHomeModule[]) {
+  const modules = source.filter((module) => module.enabled && supportedJournalHomeModules.has(module.type)).sort((left, right) => left.order - right.order);
+  const result: PublicHomeModule[] = [];
+  const coverIndex = modules.findIndex((module) => module.type === 'coverStory' || module.type === 'cover');
+  const openerIndex = modules.findIndex((module) => module.type === 'opener');
+  if (coverIndex >= 0 && openerIndex >= 0) {
+    const cover = modules[coverIndex];
+    const opener = modules[openerIndex];
+    const combined: PublicHomeModule = cover.type === 'coverStory' ? cover : {
+      ...cover,
+      ...opener,
+      id: cover.id,
+      type: 'coverStory',
+      order: Math.min(cover.order, opener.order),
+      enabled: cover.enabled || opener.enabled,
+      imageUrl: cover.imageUrl || '',
+      altText: cover.altText || '',
+      captionLeft: cover.captionLeft || '',
+      captionLeftRichText: cover.captionLeftRichText || '',
+      captionRight: cover.captionRight || '',
+      captionRightRichText: cover.captionRightRichText || '',
+      eyebrow: opener.eyebrow || '本期主题',
+      eyebrowRichText: opener.eyebrowRichText || '',
+      title: opener.title || '',
+      titleRichText: opener.titleRichText || '',
+      titleFontSize: opener.titleFontSize || 72,
+      titleColor: opener.titleColor || '#59483d',
+      body: opener.body || '',
+      bodyRichText: opener.bodyRichText || '',
+      bodyFontSize: opener.bodyFontSize || 30,
+      bodyColor: opener.bodyColor || '#40362f',
+      byline: cover.byline || '策展与编辑 · MYRIAD SHE',
+      bylineRichText: cover.bylineRichText || '',
+    };
+    modules.forEach((module, index) => {
+      if (index === coverIndex) result.push(combined);
+      else if (index !== openerIndex) result.push(module);
+    });
+  } else {
+    result.push(...modules);
+  }
+  return result.sort((left, right) => left.order - right.order);
+}
+
 export interface PracticeCopyItem {
   richText: string;
   fontSize: number;

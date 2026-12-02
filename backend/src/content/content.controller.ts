@@ -18,6 +18,8 @@ import { DataEncryptionService } from '../security/data-encryption.service';
 import { mergePublishedCommunityContent } from '../discussion/published-community';
 import { findActiveDiscussionRestriction } from '../discussion/discussion-restrictions';
 import { readDiscussionSupportSettings } from '../discussion/discussion-support-settings';
+import { issueModuleTypes, type IssueAudioAction, type IssueAudioTrack, type IssueDraftContent, type IssueModule, type IssueModuleType, type JournalPublicationRow, type PublicHomeCache, type PublicHomeResponse } from './journal-content';
+import { publishJournalIssue } from './journal-publication';
 
 const allowedImageTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const allowedAudioTypes = ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/x-m4a'];
@@ -27,78 +29,6 @@ const maxIssueAudioActions = 8;
 const issueRichTextOptions = { allowEmpty: true, minFontSize: 10, maxFontSize: 72, maxHtmlCharacters: 24000 } as const;
 type PracticeEntryKey = string;
 
-interface PublicHomeResponse {
-  issue: { code: string; label: string; labelRichText: string; month: string; monthRichText: string; theme: string; themeRichText: string; question: string; questionRichText: string; microVoiceTitle: string | null; microVoiceDuration: string | null; homeMetaRichText: string; homeMetaFontSize: number; homeMetaColor: string; homeCoverCaptionLeft: string; homeCoverCaptionLeftRichText: string; homeCoverCaptionRight: string; homeCoverCaptionRightRichText: string; homeBackgroundUrl: string } | null;
-  question: string;
-  coverUrl: string;
-  microVoice: { title: string; duration: string; url: string; enabled: boolean };
-  sections: string[];
-  publishedVersion: number;
-  modules: Array<Record<string, unknown>>;
-}
-
-interface PublicHomeCache {
-  issue: {
-    code: string;
-    label: string;
-    labelRichText: string;
-    month: string;
-    monthRichText: string;
-    theme: string;
-    themeRichText: string;
-    question: string;
-    questionRichText: string;
-    microVoiceTitle: string | null;
-    microVoiceDuration: string | null;
-    homeMetaRichText: string;
-    homeMetaFontSize: number;
-    homeMetaColor: string;
-    homeCoverCaptionLeft: string;
-    homeCoverCaptionLeftRichText: string;
-    homeCoverCaptionRight: string;
-    homeCoverCaptionRightRichText: string;
-    coverObjectKey: string | null;
-    microVoiceObjectKey: string | null;
-    homeBackgroundObjectKey: string | null;
-  } | null;
-  question: string;
-  sections: string[];
-  publishedVersion: number;
-  modules: Array<Record<string, unknown>>;
-}
-
-const issueModuleTypes = ['issueMeta', 'coverStory', 'cover', 'opener', 'story', 'storyAction', 'image', 'quote', 'audio', 'question', 'observationAction', 'sharedPracticeAction', 'contents', 'archive', 'brandFooter'] as const;
-type IssueModuleType = typeof issueModuleTypes[number];
-interface IssueAudioAction {
-  id: string;
-  label: string;
-  labelRichText?: string;
-  kind: 'page' | 'web' | 'share';
-  path?: string;
-  url?: string;
-}
-interface IssueAudioTrack {
-  id: string;
-  title: string;
-  titleRichText?: string;
-  duration: string;
-  mediaType: 'audio' | 'video';
-  audioObjectKey: string;
-  videoObjectKey: string;
-  detailTitle: string;
-  detailTitleRichText?: string;
-  description: string;
-  descriptionRichText?: string;
-  quote: string;
-  quoteRichText?: string;
-  subtitle: string;
-  subtitleRichText?: string;
-  transcript: string;
-  transcriptRichText?: string;
-  actions?: IssueAudioAction[];
-}
-interface IssueModule { id: string; type: IssueModuleType; order: number; enabled: boolean; tracks?: IssueAudioTrack[]; [key: string]: unknown }
-interface IssueDraftContent { sections: IssueModule[]; discussion: DiscussionContent }
 
 const issueRichTextFields: Record<IssueModuleType, string[]> = {
   issueMeta: ['eyebrow', 'month'],
@@ -1429,9 +1359,7 @@ export class ContentController {
       const labelRichText = action.labelRichText === undefined
         ? undefined
         : sanitizeRichText(action.labelRichText, 40, `${actionLabel}字段 labelRichText`, issueRichTextOptions);
-      const label = labelRichText !== undefined
-        ? plainTextFromRichText(labelRichText, true)
-        : typeof action.label === 'string' ? action.label : '';
+      const label = this.journalPlainText(labelRichText, action.label);
       if (!label.trim() || label.length > 40 || /[\r\n]/.test(label) || /<\/?[a-z][^>]*>/i.test(label)) {
         throw new BadRequestException(`${actionLabel}字段 label 须为 1–40 个字符的纯文本`);
       }
@@ -1464,7 +1392,13 @@ export class ContentController {
       if (path || url) throw new BadRequestException(`${actionLabel}为分享操作，不可包含 path 或 url`);
       return { id, label, ...richLabelFields, kind: 'share' };
     });
-  }  private isValidIssueAudioActions(value: unknown): boolean {
+  }
+
+  private journalPlainText(richText: string | undefined, plain: unknown) {
+    return (richText ? plainTextFromRichText(richText, true) : '') || (typeof plain === 'string' ? plain : '');
+  }
+
+  private isValidIssueAudioActions(value: unknown): boolean {
     if (value === undefined) return true;
     if (!Array.isArray(value) || value.length > maxIssueAudioActions) return false;
     try {
@@ -1517,9 +1451,7 @@ export class ContentController {
       const linkLabelRichText = item.linkLabelRichText === undefined
         ? undefined
         : sanitizeRichText(item.linkLabelRichText, 40, `${moduleLabel}字段 linkLabelRichText`, issueRichTextOptions);
-      const linkLabel = linkLabelRichText !== undefined
-        ? plainTextFromRichText(linkLabelRichText, true)
-        : (typeof item.linkLabel === 'string' ? item.linkLabel : '');
+      const linkLabel = this.journalPlainText(linkLabelRichText, item.linkLabel);
       if (linkType === 'page') {
         if (!linkPath || linkPath.length > 512 || linkPath.includes('..') || !/^\/pages\/[a-z0-9-]+\/[a-z0-9-]+(?:\?[^\s<>#]*)?$/i.test(linkPath)) throw new BadRequestException(`${moduleLabel}字段 linkPath 须为有效的小程序页面路径`);
       }
@@ -1540,7 +1472,7 @@ export class ContentController {
         if (richValue === undefined) continue;
         const sanitized = sanitizeRichText(richValue, issueRichTextMaximum(richField), `${moduleLabel}字段 ${richKey}`, issueRichTextOptions);
         normalizedRichText[richKey] = sanitized;
-        normalizedRichPlainText[richField] = plainTextFromRichText(sanitized, true);
+        normalizedRichPlainText[richField] = this.journalPlainText(sanitized, item[richField]);
       }
       let normalizedTracks: IssueAudioTrack[] | undefined;
       for (const key of baseFields) {
@@ -1569,7 +1501,7 @@ export class ContentController {
               if (richValue === undefined) continue;
               const sanitized = sanitizeRichText(richValue, maximum, `${trackLabel}字段 ${trackField}RichText`, issueRichTextOptions);
               normalizedTrackRichText[`${trackField}RichText`] = sanitized;
-              track[trackField] = plainTextFromRichText(sanitized, true);
+              track[trackField] = this.journalPlainText(sanitized, value);
             }
             const audioObjectKey = track.audioObjectKey ?? '';
             const videoObjectKey = track.videoObjectKey ?? '';
@@ -1642,8 +1574,28 @@ export class ContentController {
       if (normalizedTracks) {
         normalizedItem.tracks = normalizedTracks;
         const firstTrack = normalizedTracks[0];
-        if (firstTrack) Object.assign(normalizedItem, firstTrack);
-        delete normalizedItem.actions;
+        if (firstTrack) {
+          const { id: _trackId, actions: _trackActions, ...mainTrack } = firstTrack;
+          Object.assign(normalizedItem, mainTrack);
+        }
+      }
+      // Fields copied to the public issue must also fit its narrower limits.
+      if (moduleType === 'issueMeta' && typeof normalizedItem.month === 'string' && normalizedItem.month.length > 40) {
+        throw new BadRequestException(`${moduleLabel}字段 month 须为不超过 40 字的文字`);
+      }
+      if (moduleType === 'coverStory' || moduleType === 'cover') {
+        for (const field of ['captionLeft', 'captionRight']) {
+          const caption = normalizedItem[field];
+          if (typeof caption === 'string' && (caption.length > 80 || /[\r\n]/.test(caption))) {
+            throw new BadRequestException(`${moduleLabel}字段 ${field} 须为不超过 80 字的单行文字`);
+          }
+        }
+      }
+      if (moduleType === 'audio') {
+        for (const [field, maximum] of [['title', 120], ['duration', 20]] as const) {
+          const value = normalizedItem[field];
+          if (typeof value === 'string' && value.length > maximum) throw new BadRequestException(`${moduleLabel}字段 ${field} 须为不超过 ${maximum} 字的文字`);
+        }
       }
       return normalizedItem;
     });
@@ -1675,6 +1627,7 @@ export class ContentController {
       { id: 'contents', type: 'contents', order: 8, enabled: true, title: '本期目录', entry1Label: '人物纪实', entry1Summary: source.theme ?? '', entry2Label: '微声音', entry2Summary: '第一个普通早晨', entry3Label: '此刻观察', entry3Summary: '从本期问题继续', entry4Label: '本期讨论', entry4Summary: '一起听见不同的经历' },
       { id: 'archive', type: 'archive', order: 9, enabled: true, title: '策展档案', entryLabel: 'ISSUE 01 · 往期精彩示意', entryTitle: '留住没有答案的时刻' },
       { id: 'brand-footer', type: 'brandFooter', order: 10, enabled: true, title: '我有我的时节', body: '记录真实的女性经验，也为看见之后的生活留下一条可行的路。' },
+      { id: 'shared-practice-action', type: 'sharedPracticeAction', order: 11, enabled: true, title: '一起谈谈', body: '一起听见不同的经历' },
     ] });
   }
 
@@ -1890,7 +1843,7 @@ export class ContentController {
       if (value === undefined) continue;
       const richText = sanitizeRichText(value, maximum, label, issueRichTextOptions);
       normalized[richKey] = richText as never;
-      normalized[plainKey] = plainTextFromRichText(richText, true) as never;
+      normalized[plainKey] = this.journalPlainText(richText, normalized[plainKey]) as never;
     }
     const coreFields = [
       ['code', '期刊编号', 2, 64],
@@ -1922,7 +1875,7 @@ export class ContentController {
       if (value === undefined) continue;
       const richText = sanitizeRichText(value, 80, label, issueRichTextOptions);
       normalized[richKey] = richText as never;
-      normalized[plainKey] = plainTextFromRichText(richText, true) as never;
+      normalized[plainKey] = this.journalPlainText(richText, normalized[plainKey]) as never;
     }
     const coverCaptionDefaults = { homeCoverCaptionLeft: '人物纪实·时雨', homeCoverCaptionRight: '本期封面' };
     for (const key of ['homeCoverCaptionLeft', 'homeCoverCaptionRight'] as const) {
@@ -2013,25 +1966,6 @@ export class ContentController {
       && !/[\\\s\u0000-\u001F\u007F?#]/.test(objectKey)
       && segments.every((segment) => segment.length > 0 && segment !== '.' && segment !== '..')
       && objectKey.length > (prefix?.length ?? 0);
-  }
-
-  private async archiveOtherPublishedIssues(client: PoolClient, actorId: string, exceptId?: string) {
-    const values = exceptId ? [exceptId] : [];
-    const result = await client.query<{ id: string }>(
-      `update content_issues set status = 'archived', edit_version = edit_version + 1, updated_at = now()
-       where status = 'published' ${exceptId ? 'and id <> $1' : ''}
-       returning id`, values,
-    );
-    for (const issue of result.rows) {
-      await this.audit.record({
-        actorType: 'admin',
-        actorId,
-        action: 'content.issue.auto_archived',
-        resourceType: 'content_issue',
-        resourceId: issue.id,
-        metadata: { reason: 'single_published_issue' },
-      }, client);
-    }
   }
 
   @Post('media/upload-url')
@@ -2246,45 +2180,14 @@ export class ContentController {
     return this.database.withSessionAdvisoryLock('myriad-she-content-media', async (client) => {
       const lockedCached = await this.redis.getJson<PublicHomeCache>(this.homeCacheKey);
       if (lockedCached && this.isPublicHomeCache(lockedCached)) return this.materializePublicHome(lockedCached);
-      const result = await client.query<{ snapshot: { issue: PublicHomeCache['issue']; sections: IssueModule[] }; version: number }>(
+      const result = await client.query<JournalPublicationRow>(
         `select publication.snapshot, publication.version
          from content_issues issue
          join content_issue_publications publication on publication.issue_id = issue.id and publication.version = issue.published_version
          where issue.status = 'published' order by issue.updated_at desc limit 1`,
       );
       const publication = result.rows[0] ?? null;
-      const issue = publication?.snapshot.issue ?? null;
-      const publicIssue = issue ? {
-        code: issue.code,
-        label: issue.label,
-        labelRichText: issue.labelRichText ?? '',
-        month: issue.month,
-        monthRichText: issue.monthRichText ?? '',
-        theme: issue.theme,
-        themeRichText: issue.themeRichText ?? '',
-        question: issue.question,
-        questionRichText: issue.questionRichText ?? '',
-        microVoiceTitle: issue.microVoiceTitle,
-        microVoiceDuration: issue.microVoiceDuration,
-        homeMetaRichText: issue.homeMetaRichText,
-        homeMetaFontSize: issue.homeMetaFontSize,
-        homeMetaColor: issue.homeMetaColor,
-        homeCoverCaptionLeft: issue.homeCoverCaptionLeft,
-        homeCoverCaptionLeftRichText: issue.homeCoverCaptionLeftRichText ?? '',
-        homeCoverCaptionRight: issue.homeCoverCaptionRight,
-        homeCoverCaptionRightRichText: issue.homeCoverCaptionRightRichText ?? '',
-        coverObjectKey: issue.coverObjectKey,
-        microVoiceObjectKey: issue.microVoiceObjectKey,
-        homeBackgroundObjectKey: issue.homeBackgroundObjectKey ?? null,
-      } : null;
-      const modules = (publication?.snapshot.sections ?? []).slice().sort((left, right) => left.order - right.order);
-      const response: PublicHomeCache = {
-        issue: publicIssue,
-        question: issue?.question ?? '',
-        sections: ['人物与档案', '实践与观察', '共同实践', '日常之物'],
-        publishedVersion: publication?.version ?? 0,
-        modules,
-      };
+      const response = this.toJournalHomeCache(publication);
       await this.redis.setJson(this.homeCacheKey, response, this.publicContentCacheTtlSeconds());
       return this.materializePublicHome(response);
     });
@@ -2321,7 +2224,7 @@ export class ContentController {
   async publicArchiveIssue(@Param('code') code: string) {
     const normalizedCode = code.trim();
     if (normalizedCode.length < 2 || normalizedCode.length > 64) throw new BadRequestException('期刊编号长度无效');
-    const result = await this.database.query<{ snapshot: { issue: PublicHomeCache['issue']; sections: IssueModule[] }; version: number }>(
+    const result = await this.database.query<JournalPublicationRow>(
       `select publication.snapshot, publication.version
        from content_issues issue
        join content_issue_publications publication on publication.issue_id = issue.id and publication.version = issue.published_version
@@ -2331,15 +2234,27 @@ export class ContentController {
     );
     const publication = result.rows[0];
     if (!publication) throw new NotFoundException('该期内容不存在或尚未发布');
-    const issue = publication.snapshot.issue;
-    const response: PublicHomeCache = {
-      issue,
+    return this.materializePublicHome(this.toJournalHomeCache(publication));
+  }
+
+  private toJournalHomeCache(publication: JournalPublicationRow | null): PublicHomeCache {
+    const issue = publication?.snapshot.issue ?? null;
+    return {
+      issue: issue ? {
+        ...issue,
+        labelRichText: issue.labelRichText ?? '',
+        monthRichText: issue.monthRichText ?? '',
+        themeRichText: issue.themeRichText ?? '',
+        questionRichText: issue.questionRichText ?? '',
+        homeCoverCaptionLeftRichText: issue.homeCoverCaptionLeftRichText ?? '',
+        homeCoverCaptionRightRichText: issue.homeCoverCaptionRightRichText ?? '',
+        homeBackgroundObjectKey: issue.homeBackgroundObjectKey ?? null,
+      } : null,
       question: issue?.question ?? '',
       sections: ['人物与档案', '实践与观察', '共同实践', '日常之物'],
-      publishedVersion: publication.version,
-      modules: (publication.snapshot.sections ?? []).slice().sort((left, right) => left.order - right.order),
+      publishedVersion: publication?.version ?? 0,
+      modules: (publication?.snapshot.sections ?? []).slice().sort((left, right) => left.order - right.order),
     };
-    return this.materializePublicHome(response);
   }
 
   @Get('media/view-url')
@@ -2563,131 +2478,20 @@ export class ContentController {
     }
   }
 
-  /** 草稿可以保留未上传音频的条目；发布时只保留有音频的条目，最多 20 段。 */
-  private isPlayableAudioTrack(track: Partial<IssueAudioTrack>) {
-    const key = track.mediaType === 'video' ? track.videoObjectKey : track.audioObjectKey;
-    return typeof key === 'string' && key.trim().length > 0;
-  }
-
-  private normalizePublishAudioTracks(sections: IssueModule[]) {
-    for (const module of sections) {
-      if (module.type !== 'audio' || !Array.isArray(module.tracks) || module.tracks.length === 0) continue;
-      const playableTracks = module.tracks.filter((track) => this.isPlayableAudioTrack(track));
-      if (playableTracks.length === 0) continue;
-      module.tracks = playableTracks;
-      const first = playableTracks[0];
-      module.mediaType = first.mediaType === 'video' ? 'video' : 'audio';
-      module.audioObjectKey = first.audioObjectKey || '';
-      module.videoObjectKey = first.videoObjectKey || '';
-      module.title = first.title;
-      module.duration = first.duration;
-      module.detailTitle = first.detailTitle;
-      module.description = first.description;
-      module.quote = first.quote;
-      module.subtitle = first.subtitle;
-      module.transcript = first.transcript;
-      module.titleRichText = first.titleRichText;
-      module.detailTitleRichText = first.detailTitleRichText;
-      module.descriptionRichText = first.descriptionRichText;
-      module.quoteRichText = first.quoteRichText;
-      module.subtitleRichText = first.subtitleRichText;
-      module.transcriptRichText = first.transcriptRichText;
-    }
-  }
-
   @Post('issues/:id/publish')
   @UseGuards(AdminAuthGuard)
   @Header('Cache-Control', 'no-store')
   async publishIssue(@Req() request: Request & { user?: { sub: string } }, @Param('id', ParseUUIDPipe) id: string, @Body() body: { editVersion?: number }) {
-    if (!Number.isSafeInteger(body.editVersion) || Number(body.editVersion) < 1) throw new BadRequestException('期刊版本无效，请重新读取草稿');
     try {
-      return await this.database.withTransaction(async (client) => {
-        await client.query(`select pg_advisory_xact_lock(hashtext('myriad-she-content-media'))`);
-        const selected = await client.query<Record<string, any>>(
-          `select id, code, label, label_rich_text as "labelRichText", month, month_rich_text as "monthRichText", theme, theme_rich_text as "themeRichText", question, question_rich_text as "questionRichText", micro_voice_title as "microVoiceTitle", micro_voice_duration as "microVoiceDuration",
-                  cover_object_key as "coverObjectKey", micro_voice_object_key as "microVoiceObjectKey", home_background_object_key as "homeBackgroundObjectKey", home_meta_rich_text as "homeMetaRichText",
-                  home_meta_font_size as "homeMetaFontSize", home_meta_color as "homeMetaColor", home_cover_caption_left as "homeCoverCaptionLeft",
-                  home_cover_caption_left_rich_text as "homeCoverCaptionLeftRichText", home_cover_caption_right as "homeCoverCaptionRight",
-                  home_cover_caption_right_rich_text as "homeCoverCaptionRightRichText", draft_content as "draftContent", edit_version as "editVersion", published_version as "publishedVersion", status
-           from content_issues where id = $1 for update`, [id],
-        );
-        const issue = selected.rows[0];
-        if (!issue) throw new NotFoundException('期刊不存在');
-        if (issue.editVersion !== body.editVersion) throw new ConflictException({ code: 'content_issue_changed', message: '草稿已被其他管理员修改，请载入最新版本后核对' });
-        const draft = this.validateIssueDraft(issue.draftContent);
-        this.normalizePublishAudioTracks(draft.sections);
-        const enabled = draft.sections.filter((item) => item.enabled);
-        for (const type of ['issueMeta', 'question', 'observationAction', 'sharedPracticeAction'] as const) {
-          if (!enabled.some((item) => item.type === type)) throw new BadRequestException(`发布内容缺少必需栏目：${type}`);
-        }
-        const question = enabled.find((item) => item.type === 'question');
-        const issueMeta = enabled.find((item) => item.type === 'issueMeta');
-        const coverStory = enabled.find((item) => item.type === 'coverStory');
-        const opener = coverStory ?? enabled.find((item) => item.type === 'opener');
-        if (!this.boundedText(question?.title, 500, 2) || !this.boundedText(opener?.title, 200, 2)) throw new BadRequestException('本期主题与问题不能为空');
-        if (!coverStory && !enabled.some((item) => item.type === 'cover')) throw new BadRequestException('发布内容缺少必需栏目：cover');
-        if (!coverStory && !enabled.some((item) => item.type === 'opener')) throw new BadRequestException('发布内容缺少必需栏目：opener');
-        const hasEditorialImage = enabled.some((item) => ['cover', 'coverStory', 'image', 'story'].includes(item.type)
-          && typeof item.imageObjectKey === 'string' && item.imageObjectKey.length > 0);
-        if (!hasEditorialImage) throw new BadRequestException('发布前至少需要一张封面或人物图片');
-        for (const module of enabled) {
-          if ((module.type === 'cover' || module.type === 'image') && (typeof module.imageObjectKey !== 'string' || !module.imageObjectKey)) throw new BadRequestException('启用的图片栏目必须上传图片');
-          if (module.type === 'story' && module.imageObjectKey && (!module.altText || typeof module.altText !== 'string')) throw new BadRequestException('人物图文栏目上传图片后必须填写替代文本');
-      if (module.type === 'audio') {
-        const tracks = module.tracks?.length ? module.tracks : [module as IssueModule & Partial<IssueAudioTrack>];
-        if (!tracks.some((track) => this.isPlayableAudioTrack(track))) throw new BadRequestException('启用的微声音至少需要上传 1 段音频或视频');
-      }
-        }
-        for (const module of draft.sections) {
-          if (typeof module.imageObjectKey === 'string' && module.imageObjectKey) await this.validateMediaKeys({ coverObjectKey: module.imageObjectKey });
-          const tracks = module.type === 'audio' && module.tracks?.length
-            ? module.tracks
-            : [{ audioObjectKey: module.audioObjectKey, videoObjectKey: module.videoObjectKey }];
-          for (const track of tracks) {
-            if (typeof track.audioObjectKey === 'string' && track.audioObjectKey) await this.validateMediaKeys({ microVoiceObjectKey: track.audioObjectKey });
-            if (typeof track.videoObjectKey === 'string' && track.videoObjectKey) await this.validateMediaKeys({ videoObjectKey: track.videoObjectKey });
-          }
-        }
-        if (issue.homeBackgroundObjectKey) await this.validateMediaKeys({ homeBackgroundObjectKey: issue.homeBackgroundObjectKey });
-        const coverSection = draft.sections.find((item) => item.type === 'coverStory' || item.type === 'cover');
-        const audio = draft.sections.find((item) => item.type === 'audio');
-        const snapshot = {
-          issue: {
-            code: issue.code,
-            label: issue.label,
-            labelRichText: typeof issueMeta?.eyebrowRichText === 'string' ? issueMeta.eyebrowRichText : (issue.labelRichText ?? ''),
-            month: typeof issueMeta?.month === 'string' && issueMeta.month ? issueMeta.month : issue.month,
-            monthRichText: typeof issueMeta?.monthRichText === 'string' ? issueMeta.monthRichText : (issue.monthRichText ?? ''),
-            theme: String(opener?.title || issue.theme),
-            themeRichText: typeof opener?.titleRichText === 'string' ? opener.titleRichText : (issue.themeRichText ?? ''),
-            question: String(question.title),
-            questionRichText: typeof question?.titleRichText === 'string' ? question.titleRichText : (issue.questionRichText ?? ''),
-            microVoiceTitle: audio?.title ?? issue.microVoiceTitle,
-            microVoiceDuration: audio?.duration ?? issue.microVoiceDuration,
-            homeMetaRichText: issue.homeMetaRichText, homeMetaFontSize: issue.homeMetaFontSize, homeMetaColor: issue.homeMetaColor,
-            homeCoverCaptionLeft: coverSection?.captionLeft ?? issue.homeCoverCaptionLeft,
-            homeCoverCaptionLeftRichText: typeof coverSection?.captionLeftRichText === 'string'
-              ? coverSection.captionLeftRichText
-              : (issue.homeCoverCaptionLeftRichText ?? ''),
-            homeCoverCaptionRight: coverSection?.captionRight ?? issue.homeCoverCaptionRight,
-            homeCoverCaptionRightRichText: typeof coverSection?.captionRightRichText === 'string'
-              ? coverSection.captionRightRichText
-              : (issue.homeCoverCaptionRightRichText ?? ''),
-            coverObjectKey: coverSection?.imageObjectKey ?? issue.coverObjectKey,
-            microVoiceObjectKey: audio?.audioObjectKey ?? issue.microVoiceObjectKey,
-            homeBackgroundObjectKey: issue.homeBackgroundObjectKey || null,
-          },
-          sections: draft.sections,
-          discussion: draft.discussion,
-        };
-        const version = Number(issue.publishedVersion || 0) + 1;
-        await this.archiveOtherPublishedIssues(client, request.user?.sub || 'admin:unknown', id);
-        await client.query(`insert into content_issue_publications (issue_id, version, snapshot, published_by) values ($1, $2, $3::jsonb, $4)`, [id, version, JSON.stringify(snapshot), request.user?.sub || null]);
-        await client.query(`update content_issues set status = 'published', published_version = $2, edit_version = edit_version + 1, updated_at = now() where id = $1`, [id, version]);
-        await this.audit.record({ actorType: 'admin', actorId: request.user?.sub, action: 'content.issue.published', resourceType: 'content_issue', resourceId: id, metadata: { code: issue.code, version, moduleCount: draft.sections.length } }, client);
-        if (!(await this.invalidateHomeCache())) throw this.homeCacheUnavailable();
-        return { published: true, version };
-      });
+      return await publishJournalIssue({
+        database: this.database,
+        audit: this.audit,
+        validateDraft: (draft) => this.validateIssueDraft(draft),
+        validateMedia: (media) => this.validateMediaKeys(media),
+        invalidateHomeCache: async () => {
+          if (!(await this.invalidateHomeCache())) throw this.homeCacheUnavailable();
+        },
+      }, { id, editVersion: body.editVersion, actorId: request.user?.sub });
     } catch (error) {
       throw this.contentConflict(error);
     }

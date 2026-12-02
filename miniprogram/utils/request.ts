@@ -16,14 +16,15 @@ export function apiErrorMessage(error: unknown, fallback: string) {
   return fallback;
 }
 
-export function request<T>(path: string, options: WechatMiniprogram.RequestOption = {}) {
+export function request<T>(path: string, options: WechatMiniprogram.RequestOption = {}, expectedUserId?: string) {
   const requiresLogin = path.startsWith('/observations') || path.startsWith('/me/') || path.startsWith('/discussion/contributions') || path.startsWith('/discussion/reports');
-  return send<T>(path, options, requiresLogin, false);
+  return send<T>(path, options, requiresLogin, expectedUserId);
 }
 
-async function send<T>(path: string, options: WechatMiniprogram.RequestOption, requiresLogin: boolean, retried: boolean, rejectedToken?: string, expectedGeneration?: number): Promise<T> {
-  const requestGeneration = requiresLogin ? (expectedGeneration ?? app.globalData.authGeneration) : app.globalData.authGeneration;
+async function send<T>(path: string, options: WechatMiniprogram.RequestOption, requiresLogin: boolean, expectedUserId?: string, retry?: { rejectedToken: string; generation: number }): Promise<T> {
+  const requestGeneration = retry?.generation ?? app.globalData.authGeneration;
   if (requiresLogin) {
+    const rejectedToken = retry?.rejectedToken;
     const tokenWasReplaced = rejectedToken && app.globalData.accessToken && app.globalData.accessToken !== rejectedToken;
     try {
       await app.ensureLogin(Boolean(rejectedToken) && !tokenWasReplaced);
@@ -33,6 +34,9 @@ async function send<T>(path: string, options: WechatMiniprogram.RequestOption, r
     }
     if (requestGeneration !== app.globalData.authGeneration) {
       throw new ApiRequestError('登录状态已变化，请重试', 401, 'auth_generation_changed');
+    }
+    if (expectedUserId && expectedUserId !== app.globalData.userId) {
+      throw new ApiRequestError('登录账号已变更，请重新开始观察。', 409, 'request_account_changed');
     }
   }
   const storedToken = wx.getStorageSync('myriad_she_access_token');
@@ -85,14 +89,14 @@ async function send<T>(path: string, options: WechatMiniprogram.RequestOption, r
               finish(reject, parsedError);
               return;
             }
-            if (result.statusCode === 401 && requiresLogin && !retried) {
+            if (result.statusCode === 401 && requiresLogin && !retry) {
               if (requestGeneration !== app.globalData.authGeneration) {
                 finish(reject, parsedError);
                 return;
               }
               settled = true;
               clearTimeout(watchdog);
-              void send<T>(path, options, true, true, accessToken, requestGeneration).then(resolve, reject);
+              void send<T>(path, options, true, expectedUserId, { rejectedToken: accessToken, generation: requestGeneration }).then(resolve, reject);
               return;
             }
             finish(reject, parsedError);

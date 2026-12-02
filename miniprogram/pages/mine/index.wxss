@@ -13,24 +13,11 @@
 
 /* 顶栏 */
 .mine-topbar {
-  justify-content: space-between;
   margin: 0 -30rpx;
   padding-right: 30rpx;
   padding-left: 30rpx;
   border-bottom-color: rgba(92, 73, 60, .16);
   background: #eae2d5;
-}
-.mine-topbar .brand-topbar-copy {
-  color: #663124;
-  font-size: 24rpx;
-  letter-spacing: 4rpx;
-}
-.mine-topbar-meta {
-  color: #8b6b58;
-  font-family: "MYRIAD Garamond", "MYRIAD Song", serif;
-  font-size: 18rpx;
-  letter-spacing: 2rpx;
-  line-height: 1;
 }
 
 /* 账户卡 */

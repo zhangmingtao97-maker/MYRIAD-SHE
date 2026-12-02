@@ -1,0 +1,16 @@
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; background: #f5f0e8; }
+.login-frame { min-height: 100vh; }
+.login-frame .skip-link { position: absolute; z-index: 10; top: -60px; left: 16px; padding: 10px 14px; background: #57372e; color: #fffaf4; }
+.login-frame .skip-link:focus { top: 16px; }
+.login-frame button { cursor: pointer; }
+.login-frame .wecom-login { text-align: center; }
+.login-frame .wecom-qr-frame { position: relative; display: grid; place-items: center; overflow: hidden; background: #fff; }
+.login-frame .wecom-qr { display: grid; width: 100%; min-height: 400px; place-items: center; }
+.login-frame .wecom-qr iframe { display: block; margin: 0 auto; border: 0; max-width: 100%; }
+.login-frame .wecom-qr-loading { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; background: #fff; color: #806b59; font-size: 13px; }
+.login-frame .wecom-hint { margin: 14px 0 0; color: #806b59; font-size: 12px; }
+.login-frame .wecom-back { margin-top: 14px; background: transparent; font-size: 12px; }
+.login-frame .login-error { margin: 12px 0 0; font-size: 13px; line-height: 1.6; text-align: center; }
+.admin-workspace-loading { display: grid; align-content: center; justify-items: center; min-height: 100vh; padding: 24px; color: #57372e; font: 14px/1.6 system-ui, sans-serif; text-align: center; }
+.admin-workspace-loading button { min-height: 44px; padding: 8px 20px; border: 1px solid #57372e; border-radius: 10px; background: #57372e; color: #f5f0e8; font: inherit; cursor: pointer; }

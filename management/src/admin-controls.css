@@ -48,6 +48,60 @@
 .dashboard-workspace .content-area .audit-filter-actions { align-self: end; }
 #discussion-reports .filters > .reports-toolbar { align-self: flex-end; margin: 0 0 0 auto; }
 
+/* List filters use the same capsule shape as the status buttons. Keep native
+   selects so dynamic options, labels and keyboard navigation stay available. */
+#app .dashboard-workspace .content-area :is(.filters, .employee-toolbar, .life-card-view-filters) > label {
+  max-width: 100%;
+}
+#app .dashboard-workspace .content-area :is(.filters, .employee-toolbar, .life-card-view-filters) > label > select {
+  box-sizing: border-box;
+  min-width: 96px;
+  max-width: 100%;
+  min-height: var(--admin-button-height);
+  margin: 0;
+  padding: 10px 42px 10px 18px;
+  appearance: none;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background-color: var(--surface-2);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23604b42' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 16px center;
+  background-size: 16px;
+  color: var(--accent);
+  font-family: var(--admin-ui-font);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#app .dashboard-workspace .content-area :is(.filters, .employee-toolbar, .life-card-view-filters) > label > select:hover:not(:disabled) {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+#app .dashboard-workspace .content-area :is(.filters, .employee-toolbar, .life-card-view-filters) > label > select:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  box-shadow: none;
+}
+#app .dashboard-workspace .content-area :is(.filters, .employee-toolbar, .life-card-view-filters) > label > select:disabled {
+  border-color: var(--line);
+  background-color: var(--surface-3);
+  color: var(--muted);
+  opacity: 1;
+  cursor: not-allowed;
+}
+@media (forced-colors: active) {
+  #app .dashboard-workspace .content-area :is(.filters, .employee-toolbar, .life-card-view-filters) > label > select {
+    appearance: auto;
+    padding-right: 18px;
+    background-image: none;
+  }
+}
+
 /* Quiet actions remain visible beside the single filled primary action. */
 .dashboard-workspace .content-area :is(.form-actions, .section-tools, .table-actions, .settings-actions, .journal-overview-actions, .member-actions, .employee-actions, .discussion-contribution-row-actions, .discussion-report-actions, .audit-filter-actions) > button.quiet:not(.danger) {
   background: var(--surface);

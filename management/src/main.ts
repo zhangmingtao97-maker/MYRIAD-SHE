@@ -1,23 +1,10 @@
 import { createApp } from 'vue';
-import App from './App.vue';
+import AdminShell from './AdminShell.vue';
 import garamondFont from '../../miniprogram/fonts/AppleGaramond.woff2?url';
 import sourceHanSerifFont from '../../miniprogram/fonts/SourceHanSerifCN-Regular.woff2?url';
 import loginSongFont from './assets/SourceHanSerifCN-Login.woff2?url';
 import { loginSongUnicodeRange } from './assets/login-font-range';
-import './style.css';
-// 设计系统 v3：在 legacy 组件样式之后加载，覆盖旧主题。
-import './admin-theme.css';
-import './admin-fixes.css';
-import './admin-journal.css';
-import './admin-preview.css';
-import './admin-dashboard.css';
-import './admin-experience.css';
-import './admin-state-machine.css';
-import './admin-tabs.css';
-import './admin-motion.css';
-import './admin-brand.css';
-import './admin-editorial.css';
-import './admin-controls.css';
+import './login.css';
 
 const brandFonts = document.createElement('style');
 brandFonts.textContent = `
@@ -35,9 +22,8 @@ brandFonts.textContent = `
     font-weight: 400;
     font-display: swap;
   }
-  /* The later, restricted face covers login copy; other text uses the full face. */
   @font-face {
-    font-family: "MYRIAD Song";
+    font-family: "MYRIAD Login Song";
     src: url("${loginSongFont}") format("woff2");
     font-style: normal;
     font-weight: 400;
@@ -47,4 +33,4 @@ brandFonts.textContent = `
 `;
 document.head.append(brandFonts);
 
-createApp(App).mount('#app');
+createApp(AdminShell).mount('#app');

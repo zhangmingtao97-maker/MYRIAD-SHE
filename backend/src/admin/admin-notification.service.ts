@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { WorkerPollMonitor } from '../worker-poll-monitor';
 import { ConfigService } from '@nestjs/config';
 import { PoolClient } from 'pg';
 import { DatabaseService } from '../database/database.service';
@@ -117,6 +118,7 @@ export function notificationEventForAudit(input: AuditNotificationInput): Notifi
 @Injectable()
 export class AdminNotificationService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AdminNotificationService.name);
+  private readonly pollMonitor = new WorkerPollMonitor(this.logger);
   private timer?: NodeJS.Timeout;
   private processingPromise: Promise<{ processed: number }> | null = null;
   private stopping = false;
@@ -165,15 +167,23 @@ export class AdminNotificationService implements OnModuleInit, OnModuleDestroy {
     const interval = Number.isSafeInteger(configuredInterval)
       ? Math.min(Math.max(configuredInterval, 10_000), 300_000)
       : 30_000;
-    this.timer = setInterval(() => void this.processPending().catch(() => undefined), interval);
+    const poll = () => this.pollMonitor.poll(() => this.processPending(), async () => {
+      const result = await this.database.query<{ pending: number; failed: number }>(
+        `select count(*) filter (where wecom_status = 'pending')::int as pending,
+                count(*) filter (where wecom_status = 'failed')::int as failed
+           from admin_notifications where wecom_status in ('pending', 'failed')`,
+      );
+      return result.rows[0];
+    });
+    this.timer = setInterval(poll, interval);
     this.timer.unref?.();
-    void this.processPending().catch(() => undefined);
+    poll();
   }
 
   onModuleDestroy() {
     this.stopping = true;
     if (this.timer) clearInterval(this.timer);
-    return this.processingPromise ?? Promise.resolve();
+    return Promise.allSettled([this.processingPromise, this.pollMonitor.wait()]).then(() => undefined);
   }
 
   async createFromAuditId(auditId: string, input: AuditNotificationInput, client?: PoolClient): Promise<string | null> {

@@ -1,8 +1,9 @@
-import { Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../admin/audit.service';
 import { DatabaseService } from '../database/database.service';
 import { StorageService } from '../storage/storage.service';
+import { WorkerPollMonitor } from '../worker-poll-monitor';
 
 type DeletionProcessResult =
   | { outcome: 'completed'; processed: true }
@@ -15,6 +16,7 @@ export class PrivacyService implements OnModuleInit, OnModuleDestroy {
   private processingDue = false;
   private processingPromise: Promise<{ processed: number }> | null = null;
   private stopping = false;
+  private readonly pollMonitor = new WorkerPollMonitor(new Logger(PrivacyService.name));
 
   constructor(
     private readonly database: DatabaseService,
@@ -60,14 +62,22 @@ export class PrivacyService implements OnModuleInit, OnModuleDestroy {
     if (!this.featureEnabled() || !this.workerEnabled()) return;
     const configuredInterval = Number(this.config.get('ACCOUNT_DELETION_POLL_INTERVAL_MS', 60_000));
     const interval = Number.isFinite(configuredInterval) ? Math.min(Math.max(Math.floor(configuredInterval), 10_000), 3_600_000) : 60_000;
-    this.timer = setInterval(() => void this.processDue().catch(() => undefined), interval);
-    void this.processDue().catch(() => undefined);
+    const poll = () => this.pollMonitor.poll(() => this.processDue(), async () => {
+      const result = await this.database.query<{ pending: number; failed: number }>(
+        `select count(*) filter (where status = 'pending' and scheduled_for <= now())::int as pending,
+                count(*) filter (where status = 'failed')::int as failed
+           from privacy_requests where status in ('pending', 'failed')`,
+      );
+      return result.rows[0];
+    });
+    this.timer = setInterval(poll, interval);
+    poll();
   }
 
   onModuleDestroy() {
     this.stopping = true;
     if (this.timer) clearInterval(this.timer);
-    return this.processingPromise ?? Promise.resolve();
+    return Promise.allSettled([this.processingPromise, this.pollMonitor.wait()]).then(() => undefined);
   }
 
   async processDue(limit = 20) {

@@ -33,7 +33,7 @@ const pick = (key: string) => emit('pick', key);
 
 <template>
   <PhonePreview title="我的页面" caption="MINE" :active-key="activeKey">
-    <div class="mine-preview-topbar"><span>MYRIAD SHE</span><small>MINE / 我的</small></div>
+    <div class="mine-preview-topbar"><span>MYRIAD SHE</span></div>
 
     <div class="mine-preview-profile">
       <div class="mine-preview-avatar">M</div>

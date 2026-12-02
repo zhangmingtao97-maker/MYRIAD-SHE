@@ -922,12 +922,18 @@
 /* —— 我的页面预览 —— */
 .mine-preview-topbar {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  padding: 10px 0;
-  color: #8b6b58;
-  font-size: 10px;
-  letter-spacing: .14em;
+  align-items: center;
+  justify-content: center;
+  box-sizing: content-box;
+  height: 44px;
+  margin: 0 -20px 14px;
+  padding: 0 20px;
+  border-bottom: 1px solid rgba(92, 73, 60, .16);
+  color: #663124;
+  font-family: "MYRIAD Garamond", "MYRIAD Song", serif;
+  font-size: 15.5px;
+  font-weight: 400;
+  letter-spacing: .5px;
 }
 
 .mine-preview-profile {

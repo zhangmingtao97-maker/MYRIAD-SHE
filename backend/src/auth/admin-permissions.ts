@@ -172,7 +172,6 @@ export const adminModules: AdminModuleDefinition[] = [
     rules: [
       { method: 'GET', pattern: /^\/admin\/system-settings$/ },
       { method: 'GET', pattern: /^\/admin\/system\/migrations$/ },
-      { method: 'GET', pattern: /^\/admin\/module-states$/ },
     ],
   },
 ];

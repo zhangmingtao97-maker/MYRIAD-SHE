@@ -40,6 +40,10 @@ try {
     },
     question: publishedQuestion, coverUrl: '', sections: [],
     microVoice: { title: '', duration: '', url: '', enabled: false }, publishedVersion: 1,
+    modules: [
+      { id: 'issue-meta', type: 'issueMeta', order: 0, enabled: true, eyebrow: 'ISSUE 02', month: 'Sep 2026', monthRichText: '<em>Sep 2026</em>', edition: 'AT THE WINDOW', introduction: '线上刊期介绍' },
+      { id: 'question', type: 'question', order: 1, enabled: true, title: publishedQuestion },
+    ],
   };
   browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
@@ -51,10 +55,12 @@ try {
   let failRefresh = false;
   let emptyAudit = false;
   let failMembers = false;
+  let memberReadGate = null;
   let failCover = false;
   let coverDownloads = 0;
   const pageData = (items = [], total = 0) => ({ items, total, limit: 50, offset: 0 });
   const requests = [];
+  const publishRequests = [];
   await page.addInitScript(() => {
     localStorage.setItem('myriad_she_admin_token', `test.${btoa(JSON.stringify({ role: 'super_admin', name: 'Test Editor' }))}.test`);
     localStorage.setItem('myriad_she_admin_expires_at', String(Date.now() + 3600000));
@@ -75,6 +81,17 @@ try {
     if (path === '/content/home') return send(publishedHome);
     if (path === '/content/archive/issue-02') return send(publishedHome);
     if (path === '/content/issues') return send([publishedIssue]);
+    if (path === '/content/issues/issue-02/publish' && route.request().method() === 'POST') {
+      publishRequests.push(route.request().postDataJSON());
+      publishedIssue.editVersion += 1;
+      publishedIssue.publishedVersion += 1;
+      publishedIssue.publishedQuestion = draftQuestion;
+      publishedHome.question = draftQuestion;
+      publishedHome.issue.question = draftQuestion;
+      publishedHome.publishedVersion = publishedIssue.publishedVersion;
+      publishedHome.modules[1].title = draftQuestion;
+      return send({ published: true, version: publishedIssue.publishedVersion });
+    }
     if (path === '/content/media/preview-url') {
       // Deliberately overlap the initial dashboard sync to catch duplicate lookups.
       await new Promise((done) => setTimeout(done, 200));
@@ -88,6 +105,7 @@ try {
     if (path === '/admin/audit-logs') return send({ rows: emptyAudit ? [] : Array.from({ length: 6 }, (_, i) => ({ id: `audit-${i}`, actorType: 'admin', actorId: 'test-admin', action: ['admin.auth.login_succeeded', 'member.listed', 'audit.logs.viewed'][i % 3], resourceType: ['admin_login', 'users', 'audit_logs'][i % 3], resourceId: null, createdAt: timestamp })), total: emptyAudit ? 0 : 2458, limit: 50, offset: 0 });
     if (path === '/admin/discussion-contributions') return send({ ...pageData(), summary: { pending: 0, published: 0, hidden: 0, rejected: 0 } });
     if (path === '/admin/discussion-reports') return send({ ...pageData(), summary: { pending: 2, handled: 0, dismissed: 0 } });
+    if (memberReadGate && path === '/admin/users') await memberReadGate;
     if (failMembers && path === '/admin/users') return route.fulfill({ status: 500, json: { message: 'Test member read failure' } });
     if (path === '/admin/users') return send(pageData([{ id: 'member-1', nickname: 'Test Member', createdAt: timestamp, status: 'active' }], memberTotal));
     return route.fulfill({ status: 404, json: { message: `Unexpected fixture request: ${path}` } });
@@ -125,6 +143,10 @@ try {
   await overview.getByRole('button', { name: '查看线上版本', exact: true }).click();
   const publishedPreview = page.getByRole('dialog', { name: '小程序线上内容' });
   await publishedPreview.getByText('v1', { exact: false }).waitFor();
+  await publishedPreview.locator('.preview-issue-meta span').getByText('AT THE WINDOW', { exact: false }).waitFor();
+  assert.equal(await publishedPreview.locator('.preview-issue-meta em').textContent(), 'Sep 2026');
+  await publishedPreview.getByText('线上刊期介绍', { exact: true }).waitFor();
+  await publishedPreview.getByText(publishedQuestion, { exact: true }).waitFor();
   assert.ok(requests.includes('/content/archive/issue-02'));
   await publishedPreview.getByRole('button', { name: '关闭', exact: true }).click();
   assert.equal(await overview.getByRole('button', { name: '查看线上版本', exact: true }).evaluate(el => el === document.activeElement), true);
@@ -202,9 +224,10 @@ try {
   failRefresh = true;
   await overview.getByRole('button', { name: '刷新数据', exact: true }).click();
   await overview.getByText('数据同步未完成，请重试', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '知道了', exact: true }).click();
+  assert.equal(await page.getByRole('alertdialog', { name: '操作未完成', exact: true }).count(), 0);
+  assert.equal(await overview.locator('[data-metric="audit"] strong').textContent(), '0条');
   failRefresh = false;
-  await overview.getByRole('button', { name: '刷新数据', exact: true }).click();
+  await page.getByRole('button', { name: '重试期刊', exact: true }).click();
   await overview.locator('.overview-sync-message').filter({ hasText: '更新于' }).waitFor();
 
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -231,6 +254,47 @@ try {
   assert.equal(await page.locator('#journal-list .issue-list-item').count(), 1);
   assert.match(await page.locator('#journal-list .issue-list-item').innerText(), /ISSUE 02/);
   assert.equal(await page.getByText('期刊列表、生命周期摘要与首页发布内容不一致，请刷新后核实').count(), 0);
+
+  // Restoring a different page must not leave the workbench's counts unread.
+  const memberReads = () => requests.filter(path => path === '/admin/users').length;
+  await page.reload();
+  await page.locator('#journal-list .issue-list-item').waitFor();
+  await page.waitForFunction(() => document.querySelector('.dashboard-shell')?.getAttribute('aria-busy') === 'false');
+  await page.locator('#journal-list .issue-list-item').click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('#journal-list').getByRole('button', { name: '确认发布整期' }).click();
+  await page.getByText('已发布第 2 个版本；本期所有模块已同时上线。', { exact: true }).waitFor();
+  assert.deepEqual(publishRequests, [{ editVersion: 2 }]);
+  await page.locator('#journal-list').getByRole('button', { name: '查看线上内容', exact: true }).click();
+  await publishedPreview.getByText(draftQuestion, { exact: true }).waitFor();
+  await publishedPreview.getByRole('button', { name: '关闭', exact: true }).click();
+  const readsBeforeOverview = memberReads();
+  memberTotal = 42;
+  let releaseMemberRead;
+  memberReadGate = new Promise(done => { releaseMemberRead = done; });
+  const automaticMemberRead = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/admin/users'));
+  await page.getByRole('button', { name: '工作台', exact: true }).click();
+  await overview.waitFor();
+  const countRequest = await automaticMemberRead;
+  assert.equal(new URL(countRequest.url()).search, '?limit=1&offset=0', 'The overview should read an unfiltered aggregate without loading the member list');
+  // Re-enter during the same request to exercise request reuse.
+  await page.keyboard.press('Control+k');
+  await quickNavigation.getByRole('combobox').fill('期刊列表');
+  await quickNavigation.getByRole('option').filter({ has: page.getByText('期刊列表', { exact: true }) }).click();
+  await page.getByRole('button', { name: '工作台', exact: true }).click();
+  releaseMemberRead();
+  memberReadGate = null;
+  await page.waitForFunction(() => document.querySelector('[data-metric="members"] strong')?.textContent === '42位');
+  assert.equal(memberReads() - readsBeforeOverview, 1, 'Entering the restored workbench should automatically read and reuse the total');
+  assert.equal(await overview.locator('[data-metric="members"]').getByText('暂未读取，点击查看', { exact: true }).count(), 0);
+
+  // Each later visit reads the latest aggregate rather than a filtered list total.
+  await overview.locator('[data-metric="members"]').click();
+  await page.locator('#member-directory').waitFor();
+  memberTotal = 43;
+  await page.getByRole('button', { name: '工作台', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('[data-metric="members"] strong')?.textContent === '43位');
+
   // Restricted accounts should neither see journal actions nor request journal data.
   permissions.splice(permissions.indexOf('journal'), 1);
   const requestStart = requests.length;
@@ -241,8 +305,15 @@ try {
   assert.equal(await overview.locator('.editorial-current, .editorial-recent').count(), 0);
   assert.equal(await overview.locator('.editorial-metric').count(), 3);
   assert.equal(requests.slice(requestStart).some(path => path.startsWith('/content/')), false);
+  permissions.splice(permissions.indexOf('members'), 1);
+  const restrictedMemberStart = memberReads();
+  await page.reload();
+  await overview.waitFor();
+  await page.waitForFunction(() => document.querySelector('#overview-panel')?.getAttribute('aria-busy') === 'false');
+  assert.equal(await overview.locator('[data-metric="members"]').count(), 0);
+  assert.equal(memberReads(), restrictedMemberStart, 'Accounts without member access must not request the count');
   assert.deepEqual(errors, []);
-  console.log('PASS: editorial workbench, cover reuse across sync/navigation, replacement and failed-image retry, published snapshot preview/focus return, draft retention, task queue, real/unknown/zero metrics, refresh/loading/retry, journal and audit navigation, 5 responsive widths and reduced motion.');
+  console.log('PASS: editorial workbench, journal publishing and snapshot preview, cover reuse and failed-image retry, draft retention, tasks and metrics, refresh/loading/retry, journal and audit navigation, 5 responsive widths and reduced motion.');
 } finally {
   await browser?.close();
   await server.close();

@@ -6,7 +6,7 @@
     </view>
   </view>
   <view class="observation-content">
-  <view wx:if="{{accountDeleted}}" class="panel account-deleted"><view class="eyebrow">云端账户</view><view class="title">账户已删除</view><view class="muted">此微信身份对应的云端账户已删除，当前观察不会继续保存。请回到“我的”页面确认是否创建新账户。</view><view wx:if="{{error}}" class="error-text" role="alert">{{error}}</view></view>
+  <view wx:if="{{accountDeleted}}" class="panel account-deleted"><view class="eyebrow">云端账户</view><view class="title">账户已删除</view><view class="muted">此微信身份对应的云端账户已删除，当前观察不会继续保存。请回到“我的”页面确认是否创建新账户。</view><view wx:if="{{error && syncState !== 'error'}}" class="error-text" role="alert">{{error}}</view></view>
   <view wx:elif="{{phase === 'choose' && !saving && !error}}">
     <view class="choice-meta"><view><rich-text nodes="{{observationCopy.metaLeft.richText}}"></rich-text></view><view><rich-text nodes="{{observationCopy.metaRight.richText}}"></rich-text></view></view>
     <view class="choice-intro">
@@ -223,7 +223,7 @@
     </block>
     <view class="sync-status {{syncState}}" role="status" aria-live="polite" aria-atomic="true">
       <view class="sync-indicator" aria-hidden="true"></view>
-      <text>{{syncState === 'pending' ? '有未同步的改动' : syncState === 'saving' ? '正在保存到云端…' : syncState === 'saved' ? '已保存到云端' : syncState === 'conflict' ? '云端草稿已在其他位置更新' : syncState === 'error' ? (error || '云端保存失败，请重试') : '填写后自动保存'}}</text>
+      <text>{{syncState === 'pending' ? (offline ? '网络已断开，改动待同步' : '有未同步的改动') : syncState === 'saving' ? '正在保存到云端…' : syncState === 'saved' ? '已保存到云端' : syncState === 'conflict' ? '云端草稿已在其他位置更新' : syncState === 'error' ? (error || '云端保存失败，请重试') : '填写后自动保存'}}</text>
     </view>
     <view wx:if="{{validationError}}" class="validation-error" role="alert">{{validationError}}</view>
     <view class="actions season-actions align-{{currentSeasonAlign}}">
@@ -240,7 +240,7 @@
         <text wx:else>同步中…</text>
       </view>
     </view>
-    <view wx:if="{{syncState === 'error'}}" class="actions retry-actions"><view class="button secondary" role="button" aria-label="重试保存" aria-disabled="{{saving || advancing}}" tabindex="0" bindtap="retrySave">重试保存</view></view><view wx:if="{{syncState === 'conflict'}}" class="actions conflict-actions"><view class="button secondary" role="button" aria-label="载入云端" aria-disabled="{{saving}}" tabindex="0" bindtap="loadCloudVersion">载入云端</view><view class="button destructive" role="button" aria-label="确认用本机覆盖" aria-disabled="{{saving}}" tabindex="0" bindtap="keepLocalVersion">{{saving ? '核对中…' : '确认用本机覆盖'}}</view></view><view wx:if="{{error}}" class="error-text" role="alert">{{error}}</view>
+    <view wx:if="{{syncState === 'error'}}" class="actions retry-actions"><view class="button secondary" role="button" aria-label="{{syncFailure === 'auth' ? '重新登录' : '重试同步'}}" aria-disabled="{{saving || advancing}}" tabindex="0" bindtap="retrySave">{{syncFailure === 'auth' ? '重新登录' : '重试同步'}}</view></view><view wx:if="{{syncState === 'conflict'}}" class="actions conflict-actions"><view class="button secondary" role="button" aria-label="载入云端" aria-disabled="{{saving}}" tabindex="0" bindtap="loadCloudVersion">载入云端</view><view class="button destructive" role="button" aria-label="确认用本机覆盖" aria-disabled="{{saving}}" tabindex="0" bindtap="keepLocalVersion">{{saving ? '核对中…' : '确认用本机覆盖'}}</view></view><view wx:if="{{error && syncState !== 'error'}}" class="error-text" role="alert">{{error}}</view>
     <view wx:if="{{selected === 'reality'}}" class="draft-note reality-stage-footer align-{{currentRealityStage.align}}" style="font-size: {{currentRealityStage.footer.fontSize * 2}}rpx; color: {{currentRealityStage.footer.color}};"><rich-text nodes="{{currentRealityStage.footer.richText}}"></rich-text></view>
     <view wx:elif="{{selected === 'season' && currentSeasonFooter}}" class="draft-note season-draft-note align-{{currentSeasonAlign}}" style="font-size: {{currentSeasonFooter.fontSize * 2}}rpx; color: {{currentSeasonFooter.color}};"><rich-text nodes="{{currentSeasonFooter.richText}}"></rich-text></view>
   </view>

@@ -35,7 +35,7 @@
 #privacy-requests .filters > label { width: auto; justify-self: start; }
 #privacy-requests .filters > .section-tools { width: auto; }
 .content-area :is(.section-tools, .form-actions, .table-actions, .settings-actions, .member-actions, .employee-actions, .issue-list-actions) button { white-space: nowrap; }
-.content-area button:not(:where(.phone-screen *, .rich-text-toolbar *, .life-card-day, .life-card-months *, .module-summary-card)) { min-height: 44px; border-radius: 6px; }
+.content-area button:not(:where(.phone-screen *, .rich-text-toolbar *, .life-card-day, .life-card-months *)) { min-height: 44px; border-radius: 6px; }
 .content-area button:not(:disabled):not(:where(.phone-screen *, .rich-text-toolbar *)):is(:hover, :active) { transform: none; box-shadow: none; }
 .content-area button:focus-visible:not(.phone-screen *) { outline: 2px solid var(--accent); outline-offset: 3px; }
 .content-area :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea):not(:where(.phone-screen *, .rich-text-toolbar *, .date-picker *)) {
@@ -50,7 +50,7 @@
 .content-area :is(.form-actions, .table-actions) { gap: 10px; }
 
 /* Paper surfaces replace nested, raised cards. */
-.content-area :is(.panel, .settings-shell, .settings-form, .issue-form, .practice-form, .observation-copy-group, .mine-copy-group, .about-history-card, .media-maintenance, .audio-library, .about-draft-preview, .practice-entry-state, .daily-product-editor, .audit-log-card, .employee-role-card, .module-state-card) {
+.content-area :is(.panel, .settings-shell, .settings-form, .issue-form, .practice-form, .observation-copy-group, .mine-copy-group, .about-history-card, .media-maintenance, .audio-library, .about-draft-preview, .practice-entry-state, .daily-product-editor, .audit-log-card, .employee-role-card) {
   border-color: var(--line);
   border-radius: 8px;
   box-shadow: none;
@@ -144,7 +144,7 @@
 .content-area :is(.member-permission-guide > div, .employee-role-card):first-child { padding-left: 0; }
 .content-area :is(.member-permission-guide > div, .employee-role-card) + :is(div, article) { border-left: 1px solid var(--line-strong); }
 .content-area :is(.member-permission-guide, .employee-role-card) :is(p, span:not(.role-badge)) { color: var(--ink-2); font-size: 12px; line-height: 1.85; }
-.content-area :is(.observation-table, .discussion-contribution-table, .discussion-report-table, .employee-table, .module-state-table-wrap) { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: none; }
+.content-area :is(.observation-table, .discussion-contribution-table, .discussion-report-table, .employee-table) { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: none; }
 .content-area :is(.observation-head, .discussion-contribution-head, .discussion-report-head, .employee-table-head) { padding-block: 16px; background: var(--surface-2); color: var(--muted); font-size: 12px; font-weight: 500; letter-spacing: .02em; }
 .content-area :is(.observation-row, .discussion-contribution-row, .discussion-report-row, .employee-table-row):not(:is(.observation-head, .discussion-contribution-head, .discussion-report-head, .employee-table-head)) { padding-block: 20px; font-size: 13px; line-height: 1.8; }
 .content-area :is(.observation-row, .discussion-contribution-row, .discussion-report-row, .employee-table-row):hover { box-shadow: none; }
@@ -166,14 +166,14 @@
 .content-area .discussion-summary-tabs strong { font-family: var(--admin-ui-font); font-size: 30px; font-weight: 400; }
 .content-area .discussion-summary-tabs span { font-size: 12px; }
 
-/* Publication filters read as one compact navigation row above the results. */
-#discussion-contributions .discussion-summary-tabs {
+/* Publication and access filters share soft, rounded status buttons. */
+:is(#discussion-contributions, #discussion-restrictions) .discussion-summary-tabs {
   display: flex;
   flex-wrap: nowrap;
-  gap: 24px;
+  gap: 10px;
   max-width: 100%;
   margin: 0;
-  padding: 0;
+  padding: 4px 4px 16px;
   overflow-x: auto;
   border: 0;
   border-bottom: 1px solid var(--line-strong);
@@ -181,7 +181,7 @@
   scrollbar-color: var(--accent-line) transparent;
   overscroll-behavior-x: contain;
 }
-#discussion-contributions .discussion-summary-tabs > button {
+:is(#discussion-contributions, #discussion-restrictions) .discussion-summary-tabs > button {
   display: inline-flex;
   flex: 0 0 auto;
   flex-direction: row;
@@ -189,60 +189,84 @@
   justify-content: center;
   gap: 8px;
   min-width: 100px;
-  min-height: 56px;
-  padding: 10px 4px 14px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: transparent;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 32%);
   color: var(--ink-2);
   white-space: nowrap;
   box-shadow: none;
+  transform: none;
+  touch-action: manipulation;
 }
-#discussion-contributions .discussion-summary-tabs span { font-size: 13px; font-weight: 500; }
-#discussion-contributions .discussion-summary-tabs strong {
-  min-width: 26px;
-  padding: 3px 8px;
-  border-radius: 4px;
+:is(#discussion-contributions, #discussion-restrictions) .discussion-summary-tabs span { font-size: 13px; font-weight: 500; }
+:is(#discussion-contributions, #discussion-restrictions) .discussion-summary-tabs strong {
+  min-width: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
   background: var(--accent-soft);
   color: var(--ink-2);
   font-family: var(--admin-ui-font);
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  line-height: 20px;
+  line-height: 24px;
   text-align: center;
 }
-#discussion-contributions .discussion-summary-tabs > button:hover { background: transparent; color: var(--accent); }
-#discussion-contributions .discussion-summary-tabs > button.active { border-bottom-color: var(--accent); background: transparent; color: var(--accent); }
-#discussion-contributions .discussion-summary-tabs > button.active strong { background: var(--accent); color: var(--surface); }
-#discussion-contributions .discussion-summary-tabs > button:focus-visible { outline-offset: -3px; }
+:is(#discussion-contributions, #discussion-restrictions) .discussion-summary-tabs > button:hover { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); }
+:is(#discussion-contributions, #discussion-restrictions) .discussion-summary-tabs > button.active { border-color: var(--accent); background: var(--accent); color: #fffaf4; }
+:is(#discussion-contributions, #discussion-restrictions) .discussion-summary-tabs > button.active strong { background: rgb(255 255 255 / 18%); color: inherit; }
+:is(#discussion-contributions, #discussion-restrictions) .discussion-summary-tabs > button:focus-visible { outline-offset: 2px; }
 #discussion-contributions .filters { margin-top: 0; border-top: 0; }
 @media (max-width: 600px) {
-  #discussion-contributions .discussion-summary-tabs { gap: 12px; }
-  #discussion-contributions .discussion-summary-tabs > button { min-width: 96px; }
+  :is(#discussion-contributions, #discussion-restrictions) .discussion-summary-tabs { gap: 8px; }
+  :is(#discussion-contributions, #discussion-restrictions) .discussion-summary-tabs > button { min-width: 96px; }
 }
 .content-area .discussion-table-panel { border-radius: 8px; box-shadow: none; }
 .content-area .discussion-table-toolbar { padding: 24px; background: var(--admin-paper); }
 .content-area .discussion-table-toolbar .filters { margin: 0; padding: 0; border: 0; }
 
+/* Access actions sit beside the results they operate on. */
+#discussion-restrictions .discussion-summary-tabs > button { transform: none; }
+#discussion-restrictions .discussion-table-toolbar {
+  align-items: center;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  padding: 20px 24px;
+}
+#discussion-restrictions .discussion-table-toolbar > div:first-child { gap: 5px; }
+#discussion-restrictions .discussion-table-toolbar strong { font-size: 15px; font-weight: 600; }
+#discussion-restrictions .discussion-table-toolbar small { font-size: 12px; }
+#discussion-restrictions .discussion-table-toolbar .section-tools { margin-left: auto; }
+#discussion-restrictions .discussion-restriction-table > p.muted {
+  margin: 0;
+  padding: 64px 24px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+@media (max-width: 600px) {
+  #discussion-restrictions .discussion-table-toolbar { padding: 18px; }
+  #discussion-restrictions .discussion-table-toolbar .section-tools {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+}
+
 /* Settings, people and runtime status use the same open intro and data strip. */
 .content-area .employee-hero { align-items: center; margin: 0 0 32px; }
 .content-area .employee-hero-copy { margin-top: 10px; font-size: 16px; line-height: 1.8; font-family: "MYRIAD Song", serif; color: var(--ink-2); }
 .content-area :is(.employee-stats, .module-summary-grid) { gap: 0; padding-block: 24px; margin-bottom: 28px; border-block: 1px solid var(--line-strong); }
-.content-area :is(.employee-stat, .module-summary-card) { min-height: 118px; padding: 8px 24px; border: 0; border-left: 1px solid var(--line-strong); border-radius: 0; background: transparent; box-shadow: none; }
-.content-area :is(.employee-stat, .module-summary-card):first-child { padding-left: 0; border-left: 0; }
+.content-area .employee-stat { min-height: 118px; padding: 8px 24px; border: 0; border-left: 1px solid var(--line-strong); border-radius: 0; background: transparent; box-shadow: none; }
+.content-area .employee-stat:first-child { padding-left: 0; border-left: 0; }
 .content-area .employee-stat { gap: 10px; }
 .content-area .employee-stat strong { font-family: var(--admin-ui-font); font-size: 32px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .content-area .employee-stat span { color: var(--ink-2); font-size: 12px; letter-spacing: 0; }
 .content-area .employee-stat small { color: var(--muted); font-size: 12px; }
-.content-area .module-state-machine { gap: 28px; font-family: var(--admin-ui-font); }
-.content-area .state-machine-hero { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.content-area .state-machine-hero h2 { font-family: var(--admin-ui-font); font-size: 14px; font-weight: 600; }
-.content-area .module-summary-card:is(:hover, .selected) { background: var(--accent-soft); box-shadow: none; transform: none; }
-.content-area .module-state-card { padding: 24px; background: var(--admin-paper); }
-.content-area .module-state-table :is(th, td) { padding-block: 18px; }
-.content-area .module-event-copy { padding: 18px 20px; border-radius: 6px; box-shadow: none; }
 .content-area .settings-shell { padding: 0; border: 0; background: transparent; box-shadow: none; }
 .content-area .settings-tabs { margin-bottom: 28px; }
 .content-area .settings-shell .settings-form { padding: 28px; border: 1px solid var(--line); border-radius: 8px; background: var(--admin-paper); }
@@ -292,11 +316,11 @@
   .content-area .member-permission-guide > div { padding: 18px 0; }
   .content-area .member-permission-guide > div + div { border-left: 0; border-top: 1px solid var(--line-strong); }
   .content-area :is(.employee-stats, .module-summary-grid) { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 24px; }
-  .content-area :is(.employee-stat, .module-summary-card) { padding-inline: 16px; }
-  .content-area :is(.employee-stat, .module-summary-card):nth-child(odd) { padding-left: 0; border-left: 0; }
+  .content-area .employee-stat { padding-inline: 16px; }
+  .content-area .employee-stat:nth-child(odd) { padding-left: 0; border-left: 0; }
   .content-area .discussion-summary-tabs { gap: 16px 0; }
   .content-area .discussion-summary-tabs > button:nth-child(odd) { border-left: 0; }
-  .content-area :is(.observation-copy-group, .mine-copy-group, .daily-product-editor, .audio-library, .media-maintenance, .about-history-card, .module-state-card, .life-card-form) { padding: 20px; }
+  .content-area :is(.observation-copy-group, .mine-copy-group, .daily-product-editor, .audio-library, .media-maintenance, .about-history-card, .life-card-form) { padding: 20px; }
   .content-area .settings-shell .settings-form { padding: 20px; }
   .content-area .life-card-list { padding-right: 0; border-right: 0; }
 }

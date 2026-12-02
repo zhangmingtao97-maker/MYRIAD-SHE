@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { apiBase, apiFetch, maxAdminSessionSeconds, positiveEnvNumber, readAdminExpiry, readAdminToken } from './admin-session';
+import './admin-styles';
 import LegalDocumentManager from './components/LegalDocumentManager.vue';
-import ModuleStateMachine from './components/ModuleStateMachine.vue';
+import SystemHealth from './components/SystemHealth.vue';
 import EditorialWorkspace, { type WorkspaceMetric, type WorkspaceTask } from './components/EditorialWorkspace.vue';
 import MemberDetailDialog from './components/MemberDetailDialog.vue';
 import type { Member, MemberAddress, MemberDetail } from './member-profile';
@@ -24,15 +26,16 @@ import SeasonIntroPreview from './components/SeasonIntroPreview.vue';
 import SeasonStagesPreview from './components/SeasonStagesPreview.vue';
 import ObservationRecordPreview from './components/ObservationRecordPreview.vue';
 import AudioPagePreview from './components/AudioPagePreview.vue';
-import EditorPageSwitch from './components/EditorPageSwitch.vue';
+import JournalIssueEditor from './components/JournalIssueEditor.vue';
+import JournalIssueList from './components/JournalIssueList.vue';
+import JournalModuleEditor from './components/JournalModuleEditor.vue';
 import StoryDetailPreview from './components/StoryDetailPreview.vue';
 import PracticeEntryEditor from './components/PracticeEntryEditor.vue';
 import PracticeSaveBar from './components/PracticeSaveBar.vue';
-import PublicationStatus from './components/PublicationStatus.vue';
 import PublishedContentDialog from './components/PublishedContentDialog.vue';
 import MediaUploadStatus from './components/MediaUploadStatus.vue';
 import { useMediaUploads } from './composables/useMediaUploads';
-import { createAdminFetch, responseMessage, conciseResponseMessage } from './admin-api';
+import { responseMessage, conciseResponseMessage } from './admin-api';
 import { practiceEntryFixedStyle, practiceEntryText } from './practiceEntry';
 import { normalizePracticeContentResponse } from './practice-content-defaults';
 import { practiceContentPayload } from './practice-content-payload';
@@ -43,49 +46,18 @@ import { isObservationRecordCopy, observationRecordCopyGroups, observationRecord
 import type { ObservationRecordCopy } from './observation-record';
 import type { DiscussionContent, DiscussionCopy } from './discussion-content';
 import type { LegalContent, LegalKey } from './legal-document';
-import { isAdminLoginResult, isAdminNotificationPage, isAdminNotificationReadResult, isAdminUnreadCount, isAuditPage, isIssueDashboardConsistent, isManagedIssueList, isManagedMediaKey, isManagedObservationDetail, isManagedObservationPage, isMediaAudioPage, isMediaDeleteResult, isMediaOrphanPage, isMediaUploadTarget, isMediaViewTarget, isObservationLifecycle, isPrivacyProcessResult, isPrivacyRequestPage, isPublicHome, isReencryptResult, isRetryResult } from './api-shapes';
+import { isAdminNotificationPage, isAdminNotificationReadResult, isAdminUnreadCount, isAuditPage, isManagedMediaKey, isManagedObservationDetail, isManagedObservationPage, isMediaAudioPage, isMediaDeleteResult, isMediaOrphanPage, isMediaUploadTarget, isMediaViewTarget, isObservationLifecycle, isPrivacyProcessResult, isPrivacyRequestPage, isReencryptResult, isRetryResult } from './api-shapes';
+import { DEFAULT_JOURNAL_EDITION, journalIssueHeading } from '../../miniprogram/utils/content';
+import { issueModuleLabel, issueModuleLabels, journalIssueStatusLabel, type IssueFieldKey, type JournalSection } from './journal-presentation';
+import { createJournalApi, JournalRequestError, type JournalLifecycleAction, type JournalPublication } from './journal-api';
 import type { AdminNotification, AuditEntry, IssueLifecycle, ManagedAudioAction, ManagedAudioTrack, ManagedIssue, ManagedIssueModule, ManagedObservation, ManagedObservationDetail, MediaOrphan, ObservationLifecycle, PrivacyLifecycle, PrivacyRequest, PublicHome } from './api-shapes';
 
-const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://192.168.1.32:61021/api';
+const emit = defineEmits<{ signedOut: [message: string] }>();
 useAdminDialogs();
-const maxAdminTokenLength = 16_384;
-const maxAdminSessionSeconds = 30 * 24 * 60 * 60;
-function readAdminToken() {
-  const value = localStorage.getItem('myriad_she_admin_token') || '';
-  return value.length > 0 && value.length <= maxAdminTokenLength ? value : '';
-}
-function readAdminExpiry() {
-  const value = Number(localStorage.getItem('myriad_she_admin_expires_at') || 0);
-  const now = Date.now();
-  return Number.isSafeInteger(value) && value > now && value <= now + maxAdminSessionSeconds * 1000 ? value : 0;
-}
-function positiveEnvNumber(value: unknown, fallback: number, maximum: number) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.min(Math.floor(parsed), maximum) : fallback;
-}
-const apiRequestTimeoutMs = positiveEnvNumber(import.meta.env.VITE_API_REQUEST_TIMEOUT_MS, 12_000, 120_000);
 const mediaUploadTimeoutMs = positiveEnvNumber(import.meta.env.VITE_MEDIA_UPLOAD_TIMEOUT_MS, 90_000, 300_000);
-const username = ref('');
-const password = ref('');
 const token = ref(readAdminToken());
 const sessionExpiresAt = ref(readAdminExpiry());
-const loading = ref(false);
 const error = ref('');
-const wecomQrVisible = ref(false);
-const wecomLoading = ref(false);
-const wecomError = ref('');
-type WecomLoginConfig = {
-  enabled: boolean;
-  appid?: string;
-  agentid?: string;
-  redirectUri?: string;
-  state?: string;
-  expiresIn?: number;
-  qrConnectUrl?: string;
-};
-type WecomLoginInstance = { destroyed?: () => void };
-let wecomQrInstance: WecomLoginInstance | null = null;
-let wecomSdkPromise: Promise<void> | null = null;
 const home = ref<PublicHome | null>(null);
 const issues = ref<ManagedIssue[]>([]);
 const issueLifecycle = ref<IssueLifecycle | null>(null);
@@ -157,7 +129,6 @@ type AboutPageContent = { editVersion: number; brandIntro: string; contentSource
 type PublishedRevision = { version: number; publishedAt: string; publishedBy: string | null; content: Record<string, unknown> | null };
 const privacyDocumentManager = ref<InstanceType<typeof LegalDocumentManager> | null>(null);
 const agreementDocumentManager = ref<InstanceType<typeof LegalDocumentManager> | null>(null);
-const moduleStateMachine = ref<InstanceType<typeof ModuleStateMachine> | null>(null);
 const legalHistoryPanel = ref<InstanceType<typeof LegalHistoryPanel> | null>(null);
 const privacyPageContent = ref<AboutPageContent | null>(null);
 const privacyPagePublishedVersion = ref(1);
@@ -431,39 +402,6 @@ function issuePreviewContents(module: ManagedIssueModule) {
 }
 // 与小程序首页保持一致：第一栏排成「当期策展 / ISSUE 02 / SEPTEMBER 2026 · 英文刊期标识」。
 const issuePreviewKicker = '当期策展';
-const issuePreviewTagline = 'A CURATED EDITION';
-const issuePreviewMonthNames: Record<string, string> = {
-  JAN: 'JANUARY', FEB: 'FEBRUARY', MAR: 'MARCH', APR: 'APRIL', MAY: 'MAY', JUN: 'JUNE',
-  JUL: 'JULY', AUG: 'AUGUST', SEP: 'SEPTEMBER', SEPT: 'SEPTEMBER', OCT: 'OCTOBER', NOV: 'NOVEMBER', DEC: 'DECEMBER',
-};
-function previewIssueText(value: unknown) {
-  return typeof value === 'string' && value.trim() ? value : '';
-}
-// 英文刊期按杂志排印展开缩写（Sep 2026 → SEPTEMBER 2026）；中文月份写法保持原样。
-function expandPreviewIssueMonth(value: string) {
-  return value.toUpperCase().replace(
-    /(^|[^A-Z])(SEPT|SEP|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|OCT|NOV|DEC)\.?(?![A-Z])/g,
-    (_match, prefix: string, month: string) => `${prefix}${issuePreviewMonthNames[month] || month}`,
-  );
-}
-function issuePreviewIssueNumber(module: ManagedIssueModule) {
-  const label = previewIssueText(module.eyebrow) || previewIssueText(issueForm.value.label);
-  if (label) return label.toUpperCase();
-  const digits = previewIssueText(issueForm.value.code).match(/(\d+)/);
-  return digits ? `ISSUE ${digits[1].padStart(2, '0')}` : '';
-}
-function issuePreviewIssueEdition(module: ManagedIssueModule) {
-  const month = previewIssueText(module.month) || previewIssueText(issueForm.value.month);
-  return month ? expandPreviewIssueMonth(month) : '';
-}
-function issuePreviewIssueEditionSuffix(module: ManagedIssueModule) {
-  const edition = module.edition === undefined ? issuePreviewTagline : previewIssueText(module.edition);
-  const month = issuePreviewIssueEdition(module);
-  return edition ? `${month ? ' · ' : ''}${edition}` : '';
-}
-function issuePreviewRichText(module: ManagedIssueModule, field: string) {
-  return previewIssueText(module[field]);
-}
 const issueForm = ref({ code: '', label: '', labelRichText: '', month: '', monthRichText: '', theme: '', themeRichText: '', question: '', questionRichText: '', status: 'draft', microVoiceTitle: '', microVoiceDuration: '', coverObjectKey: '', microVoiceObjectKey: '', homeBackgroundObjectKey: '', homeMetaRichText: '', homeMetaFontSize: 16, homeMetaColor: '#40362f', homeCoverCaptionLeft: '人物纪实·时雨', homeCoverCaptionLeftRichText: '', homeCoverCaptionRight: '本期封面', homeCoverCaptionRightRichText: '', draftContent: { sections: createDefaultIssueModules(), discussion: createDefaultDiscussionContent() } });
 type IssueForm = typeof issueForm.value;
 const originalIssueForm = ref<IssueForm>({ ...issueForm.value });
@@ -482,11 +420,9 @@ const publishedPreviewIssueCode = ref('');
 watch(publishedPreview, value => { if (!value) publishedPreviewIssueCode.value = ''; });
 const issueValidationMessage = ref('');
 const issueValidationDialogOpen = ref(false);
-type IssueFieldKey = 'code' | 'label' | 'month' | 'edition' | 'theme' | 'question';
 const issueFieldErrors = ref<Partial<Record<IssueFieldKey, string>>>({});
-const issueHistory = ref<Array<{ version: number; publishedAt: string; publishedBy: string | null; snapshot: unknown }>>([]);
-type IssueLifecycleAction = 'archive' | 'restore' | 'delete';
-const pendingIssueAction = ref<{ issue: ManagedIssue; action: IssueLifecycleAction } | null>(null);
+const issueHistory = ref<JournalPublication[]>([]);
+const pendingIssueAction = ref<{ issue: ManagedIssue; action: JournalLifecycleAction } | null>(null);
 const issueActionBusy = ref(false);
 const issueActionError = ref('');
 const issueModulePreviewUrls = ref<Record<string, string>>({});
@@ -1386,32 +1322,49 @@ function openProfileDialog() {
   profileDialogOpen.value = true;
 }
 
-async function loadAdminProfile() {
-  if (!token.value) return;
+const adminProfileLoadError = ref('');
+const adminProfileLoading = ref(false);
+
+async function initializeWorkspace() {
+  if (!loggedIn.value || adminPasswordChangeRequired.value || adminProfileLoading.value) return;
   const session = sessionGeneration;
+  adminProfileLoading.value = true;
+  adminProfileLoadError.value = '';
   try {
-    const response = await apiFetch(`${apiBase}/admin/me`, { headers: adminHeaders() });
-    if (handleAdminUnauthorized(response, session)) return;
-    if (!response.ok) return;
-    const result = await response.json().catch(() => null) as AdminProfile | null;
-    if (!result || typeof result.id !== 'string' || typeof result.displayName !== 'string') return;
-    if (session !== sessionGeneration || !loggedIn.value) return;
-    adminProfile.value = {
-      id: result.id,
-      username: String(result.username || ''),
-      displayName: result.displayName,
-      role: String(result.role || adminRole.value),
-      avatarUrl: typeof result.avatarUrl === 'string' ? result.avatarUrl : null,
-      canEditAvatar: result.canEditAvatar === true,
-      lastLoginAt: result.lastLoginAt || null,
-      permissions: Array.isArray(result.permissions) ? result.permissions.filter((item): item is string => typeof item === 'string') : undefined,
-    };
-    adminPermissions.value = Array.isArray(result.permissions)
-      ? effectiveModulesForRole(String(result.role || adminRole.value), result.permissions)
-      : null;
-  } catch {
-    // Identity falls back to the JWT payload when this non-critical request fails.
+    if (!await loadAdminProfile() || session !== sessionGeneration) return;
+    startNotificationPolling();
+    await enterDashboardByPermissions();
+  } catch (caught) {
+    if (session === sessionGeneration && loggedIn.value) {
+      adminProfileLoadError.value = caught instanceof Error ? caught.message : '暂时无法打开工作台。';
+    }
+  } finally {
+    if (session === sessionGeneration) adminProfileLoading.value = false;
   }
+}
+
+async function loadAdminProfile() {
+  const session = sessionGeneration;
+  const response = await apiFetch(`${apiBase}/admin/me`, { headers: adminHeaders() });
+  if (handleAdminUnauthorized(response, session)) return false;
+  if (!response.ok) throw new Error(await responseMessage(response, '暂时无法读取后台账号权限，请稍后重试。'));
+  const result = await response.json().catch(() => null) as AdminProfile | null;
+  if (session !== sessionGeneration || !loggedIn.value) return false;
+  if (!result || typeof result.id !== 'string' || typeof result.displayName !== 'string') throw new Error('后台账号资料暂时无法读取。');
+  adminProfile.value = {
+    id: result.id,
+    username: String(result.username || ''),
+    displayName: result.displayName,
+    role: String(result.role || adminRole.value),
+    avatarUrl: typeof result.avatarUrl === 'string' ? result.avatarUrl : null,
+    canEditAvatar: result.canEditAvatar === true,
+    lastLoginAt: result.lastLoginAt || null,
+    permissions: Array.isArray(result.permissions) ? result.permissions.filter((item): item is string => typeof item === 'string') : undefined,
+  };
+  adminPermissions.value = Array.isArray(result.permissions)
+    ? effectiveModulesForRole(String(result.role || adminRole.value), result.permissions)
+    : null;
+  return true;
 }
 
 function validateAvatarFile(file: File | null | undefined) {
@@ -1673,21 +1626,20 @@ const observationStaleOnly = ref(false);
 const observationStatusBeforeStale = ref<string | null>(null);
 const dashboardLoading = ref(false);
 const overviewUpdatedAt = ref('');
-const overviewSyncError = ref('');
+const overviewSyncError = computed(() => visibleDashboardErrors.value.map(({ label }) => label).join('、'));
 const currentPageRefreshing = ref(false);
-type DashboardSection = 'overview' | 'practice' | 'content' | 'observations' | 'contributions' | 'discussion-restrictions' | 'discussion-reports' | 'privacy' | 'audit' | 'members' | 'settings' | 'store-settings' | 'status-machine' | 'employees' | 'life-cards' | 'life-card-views';
-type JournalSection = 'journal-list' | 'journal-home' | 'journal-story' | 'journal-audio' | 'journal-discussion' | 'journal-archive';
+type DashboardSection = 'overview' | 'practice' | 'content' | 'observations' | 'contributions' | 'discussion-restrictions' | 'discussion-reports' | 'privacy' | 'audit' | 'members' | 'settings' | 'store-settings' | 'system-health' | 'employees' | 'life-cards' | 'life-card-views';
 type PageSection = 'mine' | 'privacy-policy' | 'user-agreement' | 'legal-history' | 'privacy-page' | 'about-history';
 type PracticeSection = 'practice' | 'practice-directory' | 'observation' | 'shared-practice' | 'daily-objects';
 type ContentSection = JournalSection | PageSection | PracticeSection | 'media';
-const dashboardSectionKeys = new Set<DashboardSection>(['overview', 'practice', 'content', 'observations', 'contributions', 'discussion-restrictions', 'discussion-reports', 'privacy', 'audit', 'members', 'settings', 'store-settings', 'status-machine', 'employees', 'life-cards', 'life-card-views']);
+const dashboardSectionKeys = new Set<DashboardSection>(['overview', 'practice', 'content', 'observations', 'contributions', 'discussion-restrictions', 'discussion-reports', 'privacy', 'audit', 'members', 'settings', 'store-settings', 'system-health', 'employees', 'life-cards', 'life-card-views']);
 const contentSectionKeys = new Set<ContentSection>(['practice', 'practice-directory', 'observation', 'shared-practice', 'daily-objects', 'privacy-page', 'about-history', 'privacy-policy', 'user-agreement', 'legal-history', 'media', 'mine', 'journal-list', 'journal-home', 'journal-story', 'journal-audio', 'journal-discussion', 'journal-archive']);
 const journalSections: JournalSection[] = ['journal-list', 'journal-home', 'journal-story', 'journal-audio', 'journal-discussion', 'journal-archive'];
 const pageSections: PageSection[] = ['mine', 'privacy-policy', 'user-agreement', 'legal-history', 'privacy-page', 'about-history'];
 const practiceSections: PracticeSection[] = ['practice', 'practice-directory', 'observation', 'shared-practice', 'daily-objects'];
 const operationsSections = ['contributions', 'discussion-restrictions', 'discussion-reports', 'observations', 'privacy', 'audit'] as const;
 const settingsSections = ['settings', 'store-settings'] as const;
-const systemSections = [...settingsSections, 'status-machine', 'employees'] as const;
+const systemSections = [...settingsSections, 'system-health', 'employees'] as const;
 const lifeCardSections = ['life-cards', 'life-card-views'] as const;
 type OperationsSection = typeof operationsSections[number];
 type SettingsSection = typeof settingsSections[number];
@@ -1720,7 +1672,8 @@ function isPracticeSection(section: ContentSection | string): section is Practic
 function readDashboardLocation() {
   try {
     const raw = JSON.parse(localStorage.getItem('myriad_she_admin_location') || '{}') as Record<string, unknown>;
-    const storedSection = raw.section === 'brand-popup-settings' ? 'settings' : raw.section;
+    const storedSection = raw.section === 'brand-popup-settings' ? 'settings'
+      : raw.section === 'status-machine' ? 'system-health' : raw.section;
     let section = dashboardSectionKeys.has(storedSection as DashboardSection) ? storedSection as DashboardSection : 'overview';
     const legacySection = raw.contentSection === 'issues' ? 'journal-list' : raw.contentSection;
     const contentSection = contentSectionKeys.has(legacySection as ContentSection) ? legacySection as ContentSection : 'practice';
@@ -1748,7 +1701,7 @@ const staffLandingCandidates: Array<{ section: DashboardSection; contentSection:
   { section: 'members', contentSection: 'practice', module: 'members' },
   { section: 'settings', contentSection: 'practice', module: 'settings' },
   { section: 'store-settings', contentSection: 'practice', module: 'settings' },
-  { section: 'status-machine', contentSection: 'practice', module: 'settings' },
+  { section: 'system-health', contentSection: 'practice', module: 'settings' },
   { section: 'life-cards', contentSection: 'practice', module: 'life-cards' },
   { section: 'life-card-views', contentSection: 'practice', module: 'life-card-views' },
 ];
@@ -1762,6 +1715,7 @@ function resolveLandingLocation() {
 
 async function enterDashboardByPermissions() {
   if (isSuperAdmin.value) {
+    dashboardInitialized = true;
     await loadDashboard();
     if (activeSection.value === 'members' && !members.value.length) await refreshMembers();
     if (activeSection.value === 'employees' && !employees.value.length) await loadEmployees();
@@ -1772,6 +1726,7 @@ async function enterDashboardByPermissions() {
   const landing = resolveLandingLocation();
   activeSection.value = landing.section;
   activeContentSection.value = landing.contentSection;
+  dashboardInitialized = true;
   await loadDashboard();
   if (landing.section === 'content' && landing.contentSection === 'media') await loadOrphanMedia(true);
   if (landing.section === 'members') await refreshMembers();
@@ -2066,7 +2021,7 @@ const currentView = computed(() => {
     members: { eyebrow: 'MEMBERS / DIRECTORY', title: '会员列表' },
     settings: { eyebrow: 'SYSTEM / SETTINGS', title: '系统设置' },
     'store-settings': { eyebrow: 'COMMERCE / STORE', title: '商城开放' },
-    'status-machine': { eyebrow: 'SYSTEM / MODULE STATES', title: '模块状态机' },
+    'system-health': { eyebrow: 'SYSTEM / HEALTH', title: '系统运行状态' },
     employees: { eyebrow: 'SYSTEM / EMPLOYEES', title: '员工与权限' },
     'life-cards': { eyebrow: 'CONTENT / LIFE CARDS', title: '生命牌文案' },
     'life-card-views': { eyebrow: 'CONTENT / LIFE CARD VIEWS', title: '生命牌查看' },
@@ -2125,7 +2080,7 @@ const adminDestinations: AdminDestination[] = [
   ] as const).map(([id, label, description]) => ({ id, label, description, group: '生命牌', keywords: 'life cards', section: id, module: id })),
   { id: 'settings', label: '系统设置', group: '系统管理', description: '管理维护公告、支持渠道与品牌图弹窗。', keywords: 'system settings support maintenance brand popup launch image', section: 'settings', module: 'settings' },
   { id: 'store-settings', label: '商城开放', group: '系统管理', description: '独立控制商城是否对外营业，并查看目录入口联动规则。', keywords: 'store commerce shop settings', section: 'store-settings', module: 'settings' },
-  { id: 'status-machine', label: '模块状态机', group: '系统管理', description: '观察各模块运行状态、维护窗口与最近变化。', keywords: 'system module states runtime', section: 'status-machine', module: 'settings' },
+  { id: 'system-health', label: '系统运行状态', group: '系统管理', description: '查看数据库、对象存储和 Redis 缓存的检查结果。', keywords: 'system health readiness database redis', section: 'system-health', module: 'settings' },
   { id: 'employees', label: '员工与权限', group: '系统管理', description: '管理员工账号、角色与模块授权。', keywords: 'admin employees permissions', section: 'employees', superOnly: true },
 ];
 const navigationItems = computed(() => adminDestinations
@@ -2370,11 +2325,6 @@ const journalAddableModuleTypes = computed<ManagedIssueModule['type'][]>(() => {
     default: return [];
   }
 });
-function journalIssueStatusLabel(status: ManagedIssue['status'] | string) {
-  if (status === 'published') return '线上发布';
-  if (status === 'archived') return '已归档';
-  return '草稿';
-}
 function journalModuleSectionLabel(module: ManagedIssueModule) {
   if (module.type === 'story' || module.type === 'storyAction') return '人物故事';
   if (module.type === 'audio') return '微声音';
@@ -2424,7 +2374,7 @@ const journalHomeIntroduction = computed({
 const journalIssueEdition = computed<string>({
   get: () => {
     const edition = journalIssueMetaModule.value?.edition;
-    return edition === undefined ? issuePreviewTagline : previewIssueText(edition);
+    return edition === undefined ? DEFAULT_JOURNAL_EDITION : String(edition || '');
   },
   set: (value: string) => {
     let meta = journalIssueMetaModule.value;
@@ -2446,22 +2396,8 @@ const journalIssueEdition = computed<string>({
     clearIssueFieldError('edition');
   },
 });
-const journalPreviewIssueNumber = computed(
-  () => (journalIssueMetaModule.value ? issuePreviewIssueNumber(journalIssueMetaModule.value) : ''),
-);
-const journalPreviewIssueEdition = computed(
-  () => (journalIssueMetaModule.value ? issuePreviewIssueEdition(journalIssueMetaModule.value) : ''),
-);
-const journalPreviewIssueNumberRichText = computed(
-  () => (journalIssueMetaModule.value ? issuePreviewRichText(journalIssueMetaModule.value, 'eyebrowRichText') : ''),
-);
-const journalPreviewIssueEditionRichText = computed(
-  () => (journalIssueMetaModule.value ? issuePreviewRichText(journalIssueMetaModule.value, 'monthRichText') : ''),
-);
-const journalPreviewIssueEditionSuffix = computed(
-  () => (journalIssueMetaModule.value ? issuePreviewIssueEditionSuffix(journalIssueMetaModule.value) : ''),
-);
-// 点预览里的区块：切到对应栏目，并把右侧那张卡片滚进视野、闪一下。
+const journalPreviewHeading = computed(() => journalIssueHeading(journalIssueMetaModule.value ?? undefined, issueForm.value));
+
 function focusIssueModule(key: string) {
   const module = issueForm.value.draftContent.sections.find((item) => item.id === key);
   if (!module) return;
@@ -2557,17 +2493,20 @@ function displayFileSize(value?: number) {
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-const apiFetch = createAdminFetch(apiRequestTimeoutMs);
 
 const overviewCounts = ref<{ members: number | null; contributions: number | null; reports: number | null }>({ members: null, contributions: null, reports: null });
-async function loadOverviewCounts(session: number, generation: number) {
+let overviewCountsRequest: { session: number; promise: Promise<void> } | null = null;
+async function loadOverviewCounts(session: number) {
+  if (session !== sessionGeneration || !loggedIn.value) return;
+  // Fast navigation can enter the workbench again before its counts arrive.
+  if (overviewCountsRequest?.session === session) return overviewCountsRequest.promise;
   // Read aggregate counts independently of list filters and transient dialog errors.
   const sources = [
     { id: 'members', module: 'members', path: '/admin/users?limit=1&offset=0' },
     { id: 'contributions', module: 'contributions', path: '/admin/discussion-contributions?limit=1&offset=0' },
     { id: 'reports', module: 'discussion-reports', path: '/admin/discussion-reports?limit=1&offset=0' },
   ] as const;
-  await Promise.all(sources.map(async source => {
+  const promise = Promise.allSettled(sources.map(async source => {
     if (!canAccessModule(source.module)) return;
     let count: number | null = null;
     try {
@@ -2580,8 +2519,17 @@ async function loadOverviewCounts(session: number, generation: number) {
       } else if (source.id === 'contributions' && isDiscussionContributionPage(result)) count = result.summary.pending;
       else if (source.id === 'reports' && isDiscussionReportPage(result)) count = result.summary.pending;
     } catch { /* Keep unavailable counts distinct from an empty queue. */ }
-    if (session === sessionGeneration && generation === dashboardRequestGeneration && loggedIn.value) overviewCounts.value[source.id] = count;
-  }));
+    if (session === sessionGeneration && loggedIn.value) {
+      overviewCounts.value[source.id] = count;
+      if (count === null) throw new Error('部分统计暂时无法读取，请重试。');
+    }
+  })).then((results) => {
+    if (results.some((result) => result.status === 'rejected')) throw new Error('部分统计暂时无法读取，请重试。');
+  });
+  const request = { session, promise };
+  overviewCountsRequest = request;
+  try { await promise; }
+  finally { if (overviewCountsRequest === request) overviewCountsRequest = null; }
 }
 
 const overviewIssue = computed(() => {
@@ -4018,168 +3966,6 @@ function resetEditingEmployeePassword() {
   if (editingEmployee.value) void resetEmployeePassword(editingEmployee.value);
 }
 
-async function applyAdminLogin(result: { accessToken: string; expiresIn: number }) {
-  token.value = result.accessToken;
-  localStorage.setItem('myriad_she_admin_token', token.value);
-  sessionGeneration += 1;
-  scheduleSessionExpiry(Number(result.expiresIn));
-  await loadAdminProfile();
-  if (adminPasswordChangeRequired.value) {
-    stopNotificationPolling();
-    passwordRotationError.value = '';
-  } else {
-    startNotificationPolling();
-    await enterDashboardByPermissions();
-  }
-}
-
-async function login() {
-  loading.value = true;
-  error.value = '';
-  try {
-    const response = await apiFetch(`${apiBase}/auth/admin/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: username.value, password: password.value }),
-    });
-    if (response.status === 429) throw new Error(await responseMessage(response, '登录尝试过多，请稍后重试。'));
-    if (!response.ok) throw new Error(await responseMessage(response, '登录失败，请检查管理后台账号配置'));
-    const result = await response.json().catch(() => null);
-    if (!isAdminLoginResult(result)) {
-      throw new Error('管理后台登录服务返回无效数据');
-    }
-    password.value = '';
-    await applyAdminLogin(result);
-  } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : '登录失败';
-  } finally {
-    loading.value = false;
-  }
-}
-
-function loadWecomSdk() {
-  if (window.WwLogin) return Promise.resolve();
-  if (wecomSdkPromise) return wecomSdkPromise;
-  const pending = new Promise<void>((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>('script[data-wecom-login-sdk]');
-    if (existing) {
-      if (window.WwLogin) {
-        resolve();
-        return;
-      }
-      existing.addEventListener('load', () => {
-        if (window.WwLogin) resolve();
-        else reject(new Error('企业微信扫码组件加载失败'));
-      }, { once: true });
-      existing.addEventListener('error', () => reject(new Error('企业微信扫码组件加载失败，请检查网络。')), { once: true });
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = 'https://wwcdn.weixin.qq.com/node/wework/wwopen/js/wwLogin-1.2.7.js';
-    script.async = true;
-    script.dataset.wecomLoginSdk = 'true';
-    script.addEventListener('load', () => {
-      if (window.WwLogin) resolve();
-      else reject(new Error('企业微信扫码组件加载失败'));
-    }, { once: true });
-    script.addEventListener('error', () => reject(new Error('企业微信扫码组件加载失败，请检查网络。')), { once: true });
-    document.head.appendChild(script);
-  });
-  wecomSdkPromise = pending.catch((caught) => {
-    wecomSdkPromise = null;
-    throw caught;
-  });
-  return wecomSdkPromise;
-}
-
-function closeWecomLogin() {
-  wecomQrInstance?.destroyed?.();
-  wecomQrInstance = null;
-  const container = document.getElementById('wecom-qr');
-  if (container) container.innerHTML = '';
-  wecomQrVisible.value = false;
-  wecomLoading.value = false;
-  wecomError.value = '';
-}
-
-async function openWecomLogin() {
-  error.value = '';
-  wecomError.value = '';
-  wecomQrVisible.value = true;
-  wecomLoading.value = true;
-  await nextTick();
-  try {
-    const response = await apiFetch(`${apiBase}/auth/admin/wecom/config`, {
-      headers: { accept: 'application/json' },
-    });
-    if (!response.ok) throw new Error(await responseMessage(response, '企业微信扫码登录暂不可用'));
-    const config = await response.json().catch(() => null) as WecomLoginConfig | null;
-    if (!config || config.enabled !== true || !config.appid || !config.agentid
-      || !config.redirectUri || !config.state) {
-      throw new Error('企业微信扫码登录暂未启用，请使用账号密码登录。');
-    }
-    await loadWecomSdk();
-    const container = document.getElementById('wecom-qr');
-    const WwLogin = window.WwLogin;
-    if (!container || !WwLogin) throw new Error('企业微信扫码组件初始化失败');
-    wecomQrInstance?.destroyed?.();
-    container.innerHTML = '';
-    wecomQrInstance = new WwLogin({
-      id: 'wecom-qr',
-      appid: config.appid,
-      agentid: config.agentid,
-      redirect_uri: encodeURIComponent(config.redirectUri),
-      state: config.state,
-      is_mobile: /Android|iPhone|iPad|iPod/i.test(navigator.userAgent),
-    });
-  } catch (caught) {
-    wecomError.value = caught instanceof Error ? caught.message : '企业微信扫码登录暂时不可用';
-    wecomQrVisible.value = false;
-    wecomQrInstance?.destroyed?.();
-    wecomQrInstance = null;
-  } finally {
-    wecomLoading.value = false;
-  }
-}
-
-async function completeWecomLogin(code: string, state: string) {
-  if (loading.value || loggedIn.value) return;
-  loading.value = true;
-  error.value = '';
-  try {
-    const response = await apiFetch(`${apiBase}/auth/admin/wecom/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code, state }),
-    });
-    if (!response.ok) throw new Error(await responseMessage(response, '企业微信扫码登录失败，请重新扫码。'));
-    const result = await response.json().catch(() => null);
-    if (!isAdminLoginResult(result)) {
-      throw new Error('企业微信登录服务返回无效数据');
-    }
-    await applyAdminLogin(result);
-  } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : '企业微信扫码登录失败';
-  } finally {
-    loading.value = false;
-  }
-}
-
-function consumeWecomCallback() {
-  const url = new URL(window.location.href);
-  const code = url.searchParams.get('code');
-  const state = url.searchParams.get('state');
-  if (!code) return;
-  url.searchParams.delete('code');
-  url.searchParams.delete('state');
-  window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
-  if (!state) {
-    error.value = '扫码登录参数不完整，请重新扫码。';
-    return;
-  }
-  if (!loggedIn.value) void completeWecomLogin(code, state);
-}
-
 async function changeRequiredPassword() {
   passwordRotationError.value = '';
   if (passwordRotation.value.newPassword.length < 12) { passwordRotationError.value = '新密码至少需要 12 位。'; return; }
@@ -4198,92 +3984,122 @@ async function changeRequiredPassword() {
     token.value = result.accessToken;
     localStorage.setItem('myriad_she_admin_token', token.value);
     scheduleSessionExpiry(Number(result.expiresIn));
-    await loadAdminProfile();
     passwordRotation.value = { currentPassword: '', newPassword: '', confirmPassword: '' };
-    await enterDashboardByPermissions();
+    await initializeWorkspace();
   } catch (caught) {
     passwordRotationError.value = caught instanceof Error ? caught.message : '密码修改失败。';
   } finally { passwordRotationSaving.value = false; }
 }
 
-async function loadDashboard() {
+type DashboardArea = 'journal' | 'practice' | 'mine' | 'about' | 'observations' | 'privacy' | 'audit' | 'daily-objects' | 'counts';
+const dashboardAreaLabels: Record<DashboardArea, string> = {
+  journal: '期刊', practice: '实践文案', mine: '我的页面', about: '关于页面', observations: '观察记录',
+  privacy: '隐私申请', audit: '操作记录', 'daily-objects': '日常之物', counts: '工作台统计',
+};
+const dashboardAreaErrors = ref<Partial<Record<DashboardArea, string>>>({});
+const loadedDashboardAreas = new Set<DashboardArea>();
+const loadingDashboardAreas = new Map<DashboardArea, Promise<boolean>>();
+let dashboardInitialized = false;
+
+function dashboardAreas(): DashboardArea[] {
+  const section = activeSection.value;
+  const content = activeContentSection.value;
+  if (section === 'overview') {
+    return [
+      ...(canAccessModule('journal') ? ['journal' as const] : []),
+      ...(canAccessModule('observations') ? ['observations' as const] : []),
+      ...(canAccessModule('privacy') ? ['privacy' as const] : []),
+      ...(canAccessModule('audit') ? ['audit' as const] : []),
+      'counts',
+    ];
+  }
+  if (section === 'practice' && canAccessModule('practice')) {
+    return content === 'daily-objects' ? ['practice', 'daily-objects'] : ['practice'];
+  }
+  if (section === 'content' && isJournalSection(content) && canAccessModule('journal')) return ['journal'];
+  if (section === 'content' && canAccessModule('pages')) {
+    if (content === 'mine') return ['mine'];
+    if (content === 'privacy-page' || content === 'about-history') return ['about'];
+  }
+  if (section === 'observations' && canAccessModule('observations')) return ['observations'];
+  if (section === 'privacy' && canAccessModule('privacy')) return ['privacy'];
+  if (section === 'audit' && canAccessModule('audit')) return ['audit'];
+  return [];
+}
+
+const visibleDashboardErrors = computed(() => dashboardAreas().flatMap((area) => {
+  const message = dashboardAreaErrors.value[area];
+  return message ? [{ area, label: dashboardAreaLabels[area], message }] : [];
+}));
+
+watch([activeSection, activeContentSection], ([section], [previousSection]) => {
+  if (!dashboardInitialized || !loggedIn.value || adminPasswordChangeRequired.value) return;
+  const areas = dashboardAreas().filter((area) => !loadedDashboardAreas.has(area)
+    || (area === 'counts' && section === 'overview' && previousSection !== 'overview'));
+  if (areas.length) void loadDashboard(areas);
+});
+
+const journalApi = createJournalApi(async (path, init) => {
   const session = sessionGeneration;
-  const dashboardGeneration = ++dashboardRequestGeneration;
-  const practiceGeneration = ++practiceContentRequestGeneration;
-  const minePageGeneration = ++minePageContentRequestGeneration;
-  const privacyPageGeneration = ++privacyPageContentRequestGeneration;
-  const observationGeneration = ++observationRequestGeneration;
-  const privacyGeneration = ++privacyRequestGeneration;
-  const auditGeneration = ++auditRequestGeneration;
- observationLoadingMore.value = false;
-  observationMoreError.value = '';
-  privacyLoadingMore.value = false;
-  privacyRefreshing.value = false;
-  privacyMoreError.value = '';
-  auditLoadingMore.value = false;
-  auditMoreError.value = '';
-  dashboardLoading.value = true;
-  overviewSyncError.value = '';
-  const authHeaders = { Authorization: `Bearer ${token.value}` };
-  const canJournal = canAccessModule('journal');
-  const canPractice = canAccessModule('practice');
-  const canPages = canAccessModule('pages');
-  const canObservations = canAccessModule('observations');
-  const canPrivacy = canAccessModule('privacy');
-  const canAudit = canAccessModule('audit');
- const optionalFetch = (enabled: boolean, url: string) => (enabled ? apiFetch(url, { headers: authHeaders }) : Promise.resolve(null));
-  try {
-    const [homeResponse, issuesResponse, issueSummaryResponse, practiceResponse, minePageResponse, aboutResponse, observationsResponse, lifecycleResponse, privacyResponse, auditResponse] = await Promise.all([
-      optionalFetch(canJournal, `${apiBase}/content/home`),
-      optionalFetch(canJournal, `${apiBase}/content/issues`),
-      optionalFetch(canJournal, `${apiBase}/content/issues/summary`),
-      optionalFetch(canPractice, `${apiBase}/content/practice/manage`),
-      optionalFetch(canPages, `${apiBase}/content/mine/manage`),
-      optionalFetch(canPages, `${apiBase}/content/about/manage`),
-      optionalFetch(canObservations, `${apiBase}/admin/observations?${observationQuery(0)}`),
-      optionalFetch(canObservations, `${apiBase}/admin/observations/lifecycle`),
-      optionalFetch(canPrivacy, `${apiBase}/admin/privacy-requests?${privacyQuery(0)}`),
-      optionalFetch(canAudit, `${apiBase}/admin/audit-logs?${activeSection.value === 'overview' ? 'limit=1&offset=0' : auditQuery(0)}`),
-   ]);
-    const responses = [homeResponse, issuesResponse, issueSummaryResponse, practiceResponse, minePageResponse, aboutResponse, observationsResponse, lifecycleResponse, privacyResponse, auditResponse].filter((response): response is Response => response !== null);
-    if (responses.some((response) => response.status === 401)) {
-      if (session === sessionGeneration && loggedIn.value) logout('后台登录已过期，请重新登录。');
-      return;
-    }
+  const headers = new Headers(init?.headers);
+  if (path !== '/content/home') headers.set('Authorization', `Bearer ${token.value}`);
+  const response = await apiFetch(`${apiBase}${path}`, { ...init, headers });
+  if (handleAdminUnauthorized(response, session)) throw new Error('后台登录已过期，请重新登录。');
+  assertSession(session);
+  return response;
+});
+
+async function loadDashboardArea(area: DashboardArea, session: number) {
+  const headers = { Authorization: `Bearer ${token.value}` };
+  const fetchArea = async (...paths: string[]) => Promise.all(paths.map(async (path) => {
+    const response = await apiFetch(`${apiBase}${path}`, { headers });
+    if (handleAdminUnauthorized(response, session)) throw new Error('后台登录已过期，请重新登录。');
     assertSession(session);
-    const failedResponse = responses.find((response) => !response.ok);
-    if (failedResponse) throw new Error(await responseMessage(failedResponse, '无法读取 API 数据'));
-    if (canJournal && homeResponse && issuesResponse && issueSummaryResponse) {
-      const [homeResult, issuesResult, issueSummaryResult] = await Promise.all([homeResponse.json(), issuesResponse.json(), issueSummaryResponse.json()]);
-      if (!isPublicHome(homeResult)) throw new Error('首页内容格式无效');
-      if (!isManagedIssueList(issuesResult)) throw new Error('期刊列表格式无效');
-      if (!isIssueDashboardConsistent(issueSummaryResult, issuesResult, homeResult)) throw new Error('期刊列表、生命周期摘要与首页发布内容不一致，请刷新后核实');
+    if (!response.ok) throw new Error(await responseMessage(response, '暂时无法读取，请稍后重试。'));
+    return response;
+  }));
+  switch (area) {
+    case 'journal': {
+      const dashboardGeneration = ++dashboardRequestGeneration;
+      const result = await journalApi.dashboard();
+      assertSession(session);
       if (dashboardGeneration === dashboardRequestGeneration) {
-        home.value = homeResult;
-        issues.value = issuesResult;
-        issueLifecycle.value = issueSummaryResult;
+        home.value = result.home;
+        issues.value = result.issues;
+        issueLifecycle.value = result.summary;
         void ensureJournalIssueSelection();
       }
+      return;
     }
-    if (canPractice && practiceResponse) {
+    case 'practice': {
+      const practiceGeneration = ++practiceContentRequestGeneration;
+      const [practiceResponse] = await fetchArea(`/content/practice/manage`);
       const practiceResult = normalizePracticeContentResponse(await practiceResponse.json());
+      assertSession(session);
       if (!isPracticeContent(practiceResult)) throw new Error(practiceContentFormatError(practiceResult));
       if (practiceGeneration === practiceContentRequestGeneration && !practiceContentSaving.value && !practiceContentDirty.value) {
         practiceContent.value = practiceResult;
         practiceContentDirty.value = false;
       }
-      await loadDailyObjectsContent();
+      return;
     }
-    if (canPages && minePageResponse) {
+    case 'mine': {
+      const minePageGeneration = ++minePageContentRequestGeneration;
+      const [minePageResponse] = await fetchArea(`/content/mine/manage`);
       const minePageResult = await minePageResponse.json();
+      assertSession(session);
       if (!isMinePageContent(minePageResult)) throw new Error('我的页面配置格式无效');
       if (minePageGeneration === minePageContentRequestGeneration && !minePageContentSaving.value && !minePageContentDirty.value) {
         minePageContent.value = minePageResult;
         minePageContentDirty.value = false;
       }
+      return;
     }
-    if (canPages && aboutResponse) {
+    case 'about': {
+      const privacyPageGeneration = ++privacyPageContentRequestGeneration;
+      const [aboutResponse] = await fetchArea(`/content/about/manage`);
       const privacyPageResult = await aboutResponse.json();
+      assertSession(session);
       if (!isPrivacyPageContent(privacyPageResult)) throw new Error('关于 MYRIAD SHE 内容格式无效');
       if (privacyPageGeneration === privacyPageContentRequestGeneration && !privacyPageSaving.value && !privacyPageDirty.value) {
         privacyPageContent.value = privacyPageResult;
@@ -4291,9 +4107,13 @@ async function loadDashboard() {
         privacyPagePublishedAt.value = String((privacyPageResult as AboutPageContent & { publishedAt?: string }).publishedAt ?? '');
         privacyPageDirty.value = false;
       }
+      return;
     }
-    if (canObservations && observationsResponse && lifecycleResponse) {
+    case 'observations': {
+      const observationGeneration = ++observationRequestGeneration;
+      const [observationsResponse, lifecycleResponse] = await fetchArea(`/admin/observations?${observationQuery(0)}`, `/admin/observations/lifecycle`);
       const [observationResult, lifecycleResult] = await Promise.all([observationsResponse.json(), lifecycleResponse.json()]);
+      assertSession(session);
       if (!isManagedObservationPage(observationResult)) throw new Error('观察记录列表格式无效');
       if (!isObservationLifecycle(lifecycleResult)) throw new Error('观察生命周期格式无效');
       if (observationGeneration === observationRequestGeneration) {
@@ -4304,9 +4124,13 @@ async function loadDashboard() {
         observationMoreError.value = '';
         observationLifecycle.value = lifecycleResult;
       }
+      return;
     }
-    if (canPrivacy && privacyResponse) {
+    case 'privacy': {
+      const privacyGeneration = ++privacyRequestGeneration;
+      const [privacyResponse] = await fetchArea(`/admin/privacy-requests?${privacyQuery(0)}`);
       const privacyResult = await privacyResponse.json();
+      assertSession(session);
       if (!isPrivacyRequestPage(privacyResult)) throw new Error('删除申请列表格式无效');
       if (privacyGeneration === privacyRequestGeneration) {
         privacyRequests.value = privacyResult.items;
@@ -4316,9 +4140,13 @@ async function loadDashboard() {
         privacyHasMore.value = privacyOffset.value < privacyResult.total;
         privacyMoreError.value = '';
       }
+      return;
     }
-    if (canAudit && auditResponse) {
+    case 'audit': {
+      const auditGeneration = ++auditRequestGeneration;
+      const [auditResponse] = await fetchArea(`/admin/audit-logs?${activeSection.value === 'overview' ? 'limit=1&offset=0' : auditQuery(0)}`);
       const auditResult = await auditResponse.json();
+      assertSession(session);
       if (!isAuditPage(auditResult)) throw new Error('操作记录列表格式无效');
       if (auditGeneration === auditRequestGeneration) {
         auditLogs.value = auditResult.rows;
@@ -4327,23 +4155,50 @@ async function loadDashboard() {
         auditHasMore.value = auditOffset.value < auditResult.total;
         auditMoreError.value = '';
       }
+      return;
     }
-    overviewUpdatedAt.value = new Date().toISOString();
-    if (activeSection.value === 'content' && activeContentSection.value === 'about-history' && privacyPageRevisions.value.length === 0) {
-      await loadPrivacyRevisions('about-page');
-    }
-    if (activeSection.value === 'overview') {
-      await loadOverviewCounts(session, dashboardGeneration);
-    }
-  } catch (caught) {
-    if (dashboardGeneration === dashboardRequestGeneration && session === sessionGeneration && loggedIn.value) {
-      overviewSyncError.value = caught instanceof Error ? caught.message : '无法读取 API 数据';
-      error.value = caught instanceof Error ? caught.message : '无法读取 API 数据';
-    }
-    throw caught;
-  } finally {
-    if (dashboardGeneration === dashboardRequestGeneration && session === sessionGeneration) dashboardLoading.value = false;
+    case 'daily-objects':
+      await loadDailyObjectsContent(false, true);
+      return;
+    case 'counts':
+      await loadOverviewCounts(session);
+      return;
   }
+}
+
+function refreshDashboardArea(area: DashboardArea) {
+  const inFlight = loadingDashboardAreas.get(area);
+  if (inFlight) return inFlight;
+  const session = sessionGeneration;
+  delete dashboardAreaErrors.value[area];
+  const task = loadDashboardArea(area, session).then(() => {
+    if (session !== sessionGeneration || !loggedIn.value) return false;
+    loadedDashboardAreas.add(area);
+    if (activeSection.value === 'overview') overviewUpdatedAt.value = new Date().toISOString();
+    return true;
+  }).catch((caught: unknown) => {
+    if (session === sessionGeneration && loggedIn.value) {
+      dashboardAreaErrors.value[area] = caught instanceof Error ? caught.message : '暂时无法读取，请稍后重试。';
+    }
+    return false;
+  }).finally(() => {
+    if (loadingDashboardAreas.get(area) === task) loadingDashboardAreas.delete(area);
+    dashboardLoading.value = loadingDashboardAreas.size > 0;
+  });
+  loadingDashboardAreas.set(area, task);
+  dashboardLoading.value = true;
+  return task;
+}
+
+async function loadDashboard(areas = dashboardAreas(), requireSuccess = false) {
+  const session = sessionGeneration;
+  const results = await Promise.all(areas.map(refreshDashboardArea));
+  if (session !== sessionGeneration || !loggedIn.value) return;
+  if (results.some(Boolean)) overviewUpdatedAt.value = new Date().toISOString();
+  if (activeSection.value === 'content' && activeContentSection.value === 'about-history' && privacyPageRevisions.value.length === 0) {
+    await loadPrivacyRevisions('about-page');
+  }
+  if (requireSuccess && results.includes(false)) throw new Error('已提交的操作请以云端状态为准，列表暂时无法刷新。');
 }
 
 async function refreshCurrentPage() {
@@ -4726,7 +4581,7 @@ function openDailyObjectsEntrySettings() {
   if (!practiceContent.value) void loadDashboard();
 }
 
-async function loadDailyObjectsContent(discardLocal: boolean | Event = false) {
+async function loadDailyObjectsContent(discardLocal: boolean | Event = false, propagateError = false) {
   const session = sessionGeneration;
   dailyObjectsError.value = '';
   try {
@@ -4749,6 +4604,7 @@ async function loadDailyObjectsContent(discardLocal: boolean | Event = false) {
       dailyObjectsConflict.value = false;
     }
   } catch (caught) {
+    if (propagateError) throw caught;
     if (session === sessionGeneration && loggedIn.value) dailyObjectsError.value = caught instanceof Error ? caught.message : '无法读取日常之物设置';
   }
 }
@@ -5805,7 +5661,7 @@ async function reencryptObservations() {
 
 async function refreshAfterPrivacyAction(expectedSession = sessionGeneration) {
   try {
-    await loadDashboard();
+    await loadDashboard(['privacy'], true);
   } catch {
     if (expectedSession !== sessionGeneration || !loggedIn.value) return;
     const note = '列表刷新失败，请点击“刷新申请”核对当前状态。';
@@ -5978,30 +5834,6 @@ function moveIssueModule(index: number, direction: -1 | 1) {
   if (target < 0 || target >= sections.length) return;
   [sections[index], sections[target]] = [sections[target], sections[index]];
   sections.forEach((module, order) => { module.order = order; });
-}
-
-const issueModuleLabels: Record<ManagedIssueModule['type'], string> = {
-  issueMeta: '刊期信息', coverStory: '封面与主题', cover: '封面图片', opener: '主题开篇', story: '人物纪实',
-  storyAction: '人物入口', image: '图片与说明', quote: '引言', audio: '微声音', question: '本期问题',
-  observationAction: '观察入口', sharedPracticeAction: '一起谈谈', contents: '本期目录', archive: '策展档案', brandFooter: '品牌页尾',
-};
-
-function issueModuleLabel(module: ManagedIssueModule) { return issueModuleLabels[module.type] || module.type; }
-
-function issueModuleSummary(module: ManagedIssueModule) {
-  if (module.type === 'audio') return `${module.tracks?.length || (module.audioObjectKey || module.videoObjectKey ? 1 : 0)} 段微声音`;
-  const summary = module.title || module.body || module.text || module.caption || module.eyebrow || '';
-  return typeof summary === 'string' ? summary : '';
-}
-
-function issueModuleSummaryRichText(module: ManagedIssueModule) {
-  if (module.type === 'audio') return '';
-  if (module.title) return String(module.titleRichText || '');
-  if (module.body) return String(module.bodyRichText || '');
-  if (module.text) return String(module.textRichText || '');
-  if (module.caption) return String(module.captionRichText || '');
-  if (module.eyebrow) return String(module.eyebrowRichText || '');
-  return '';
 }
 
 function removeIssueModule(index: number) {
@@ -6372,27 +6204,26 @@ function addIssueModule(type: ManagedIssueModule['type']) {
 }
 
 async function publishIssue() {
-  if (!editingIssueId.value || uploading.value || issueConflict.value) return;
+  const id = editingIssueId.value;
+  const editVersion = editingIssueEditVersion.value;
+  const session = sessionGeneration;
+  if (!id || uploading.value || issueConflict.value || issueDraftDirty.value) return;
   error.value = '';
   issueSaveMessage.value = ''; issueSavedAt.value = '';
   issueValidationMessage.value = '';
   issueValidationDialogOpen.value = false;
-  seedIssueModulesFromForm();
-  syncIssueFieldsToModules();
   if (!(await validateIssueRequiredFields())) return;
+  if (session !== sessionGeneration || id !== editingIssueId.value || editVersion !== editingIssueEditVersion.value || uploading.value || issueDraftDirty.value) return;
   if (!window.confirm('确认发布当前草稿？发布后会立即替换小程序首页期刊。')) return;
   uploading.value = true;
-  const session = sessionGeneration;
-  error.value = '';
   try {
-    const response = await apiFetch(`${apiBase}/content/issues/${editingIssueId.value}/publish`, { method: 'POST', headers: { 'content-type': 'application/json', Authorization: `Bearer ${token.value}` }, body: JSON.stringify({ editVersion: editingIssueEditVersion.value }) });
-    if (handleAdminUnauthorized(response, session)) throw new Error('后台登录已过期，请重新登录。');
+    const version = await journalApi.publish(id, editVersion);
     assertSession(session);
-    if (response.status === 409) issueConflict.value = true;
-    if (!response.ok) throw new Error(await responseMessage(response, '发布期刊失败'));
-    const result = await response.json();
-    if (!Number.isSafeInteger(result?.version) || result.version < 1) throw new Error('服务器未返回可确认的发布版本，请重新载入后核对线上内容。');
-    issueSaveMessage.value = `已发布第 ${result.version} 个版本；本期所有模块已同时上线。`;
+    if (editingIssueId.value !== id) {
+      await loadDashboard(['journal'], true);
+      return;
+    }
+    issueSaveMessage.value = `已发布第 ${version} 个版本；本期所有模块已同时上线。`;
     issueConflict.value = false;
     issueFieldErrors.value = {};
     issueValidationMessage.value = '';
@@ -6401,9 +6232,10 @@ async function publishIssue() {
     originalIssueStatus.value = 'published';
     editingIssueEditVersion.value += 1;
     originalIssueForm.value = cloneIssueForm(issueForm.value);
-    await loadDashboard();
+    await loadDashboard(['journal'], true);
   } catch (caught) {
     if (session === sessionGeneration && loggedIn.value) {
+      if (caught instanceof JournalRequestError && caught.status === 409) issueConflict.value = true;
       const message = caught instanceof Error ? caught.message : '发布期刊失败';
       if (!applyIssueApiFieldError(message)) error.value = message;
     }
@@ -6411,13 +6243,16 @@ async function publishIssue() {
 }
 
 async function loadIssueHistory() {
-  if (!editingIssueId.value) return;
+  const id = editingIssueId.value;
+  if (!id) return;
+  const session = sessionGeneration;
   try {
-    const response = await apiFetch(`${apiBase}/content/issues/${editingIssueId.value}/history`, { headers: { Authorization: `Bearer ${token.value}` } });
-    if (handleAdminUnauthorized(response)) return;
-    if (!response.ok) throw new Error(await responseMessage(response, '无法读取发布历史'));
-    issueHistory.value = await response.json();
-  } catch (caught) { error.value = caught instanceof Error ? caught.message : '无法读取发布历史'; }
+    const history = await journalApi.history(id);
+    assertSession(session);
+    if (editingIssueId.value === id) issueHistory.value = history;
+  } catch (caught) {
+    if (session === sessionGeneration && editingIssueId.value === id) error.value = caught instanceof Error ? caught.message : '无法读取发布历史';
+  }
 }
 
 function formatIssueMeta(tag: 'strong' | 'em' | 'u' | 'br') {
@@ -6796,13 +6631,13 @@ async function resetIssue() {
   }
 }
 
-function issueLifecycleActionLabel(action: IssueLifecycleAction) {
+function issueLifecycleActionLabel(action: JournalLifecycleAction) {
   if (action === 'archive') return '归档';
   if (action === 'restore') return '恢复为草稿';
   return '删除';
 }
 
-function openIssueLifecycleAction(issue: ManagedIssue, action: IssueLifecycleAction) {
+function openIssueLifecycleAction(issue: ManagedIssue, action: JournalLifecycleAction) {
   if (issueActionBusy.value) return;
   issueActionError.value = '';
   pendingIssueAction.value = { issue, action };
@@ -6821,25 +6656,9 @@ async function confirmIssueLifecycleAction() {
   issueActionError.value = '';
   const session = sessionGeneration;
   try {
-    const endpoint = `${apiBase}/content/issues/${pending.issue.id}`;
-    const response = pending.action === 'delete'
-      ? await apiFetch(endpoint, {
-        method: 'DELETE',
-        headers: { 'content-type': 'application/json', Authorization: `Bearer ${token.value}` },
-        body: JSON.stringify({ editVersion: pending.issue.editVersion }),
-      })
-      : await apiFetch(`${endpoint}/lifecycle`, {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json', Authorization: `Bearer ${token.value}` },
-        body: JSON.stringify({
-          editVersion: pending.issue.editVersion,
-          status: pending.action === 'archive' ? 'archived' : 'draft',
-        }),
-      });
-    if (handleAdminUnauthorized(response, session)) return;
+    await journalApi.changeLifecycle(pending.issue.id, pending.issue.editVersion, pending.action, `${issueLifecycleActionLabel(pending.action)}期刊失败`);
     assertSession(session);
-    if (!response.ok) throw new Error(await responseMessage(response, `${issueLifecycleActionLabel(pending.action)}期刊失败`));
-    await loadDashboard();
+    await loadDashboard(['journal'], true);
     assertSession(session);
 
     if (pending.action === 'delete' && editingIssueId.value === pending.issue.id) {
@@ -7132,24 +6951,11 @@ async function saveIssue() {
     }
     syncIssueFieldsToModules();
     payload.draftContent = issueDraftContentPayload(issueForm.value.draftContent);
-    const url = editingIssueId.value ? `${apiBase}/content/issues/${editingIssueId.value}` : `${apiBase}/content/issues`;
-    const response = await apiFetch(url, { method: editingIssueId.value ? 'PATCH' : 'POST', headers: { 'content-type': 'application/json', Authorization: `Bearer ${token.value}` }, body: JSON.stringify(payload) });
-    if (handleAdminUnauthorized(response, session)) throw new Error('后台登录已过期，请重新登录。');
+    const savedIssue = await journalApi.saveDraft(editingIssueId.value, payload);
     assertSession(session);
-    if (response.status === 409) {
-      const conflict = await response.clone().json().catch(() => null);
-      if (editingIssueId.value && ['content_issue_changed', 'content_issue_publish_conflict', 'content_issue_conflict'].includes(conflict?.code)) {
-        issueConflict.value = true;
-      }
-    }
-    if (!response.ok) throw new Error(await responseMessage(response, '保存期刊失败'));
-    const savedIssue = await response.json().catch(() => null);
-    if (!savedIssue || typeof savedIssue.id !== 'string' || !savedIssue.id || savedIssue.code !== payload.code.trim() || !Number.isSafeInteger(savedIssue.editVersion) || savedIssue.editVersion < 1 || (editingIssueId.value && savedIssue.id !== editingIssueId.value)) {
-      throw new Error('服务器未返回可确认的保存结果，本地修改已保留。请重新载入后核对草稿。');
-    }
-    if (savedIssue?.id) editingIssueId.value = savedIssue.id;
-    if (Number.isSafeInteger(savedIssue?.editVersion) && savedIssue.editVersion > 0) editingIssueEditVersion.value = savedIssue.editVersion;
-    if (typeof savedIssue?.status === 'string' && ['draft', 'published', 'archived'].includes(savedIssue.status)) issueForm.value.status = savedIssue.status;
+    editingIssueId.value = savedIssue.id;
+    editingIssueEditVersion.value = savedIssue.editVersion;
+    if (savedIssue.status) issueForm.value.status = savedIssue.status;
     saved = true;
     issueSavedAt.value = new Date().toISOString();
     const savedKeys = [...issueDraftMediaKeys(issueForm.value.draftContent.sections), issueForm.value.homeBackgroundObjectKey].filter((key): key is string => Boolean(key));
@@ -7186,12 +6992,14 @@ async function saveIssue() {
     if (cleanup.auditFailures) cleanupWarnings.push(`${cleanup.auditFailures} 条媒体对象已删除，发起记录已保留，但完成审计暂未写入。`);
     if (cleanupWarnings.length) issueSaveMessage.value = `草稿已保存，但${cleanupWarnings.join('；')}`;
     try {
-      await loadDashboard();
+      await loadDashboard(['journal'], true);
     } catch {
       if (session === sessionGeneration && loggedIn.value) issueSaveMessage.value = '草稿已保存，但列表暂时无法刷新，请稍后重新加载。';
     }
   } catch (caught) {
     if (session === sessionGeneration && loggedIn.value) {
+      if (editingIssueId.value && caught instanceof JournalRequestError && caught.status === 409
+        && ['content_issue_changed', 'content_issue_publish_conflict', 'content_issue_conflict'].includes(caught.code || '')) issueConflict.value = true;
       if (saved) issueSaveMessage.value = '期刊已保存，但临时媒体文件清理失败。重新开始编辑时可以重试。';
       else {
         const message = caught instanceof Error ? caught.message : '保存期刊失败';
@@ -7210,12 +7018,8 @@ async function rebaseIssueEdits() {
   error.value = '';
   issueConflictResolved.value = '';
   try {
-    const response = await apiFetch(`${apiBase}/content/issues`, { headers: { Authorization: `Bearer ${token.value}` } });
-    if (handleAdminUnauthorized(response, session)) throw new Error('后台登录已过期，请重新登录。');
+    const latestIssues = await journalApi.list('无法读取最新期刊版本');
     assertSession(session);
-    if (!response.ok) throw new Error(await responseMessage(response, '无法读取最新期刊版本'));
-    const latestIssues = await response.json();
-    if (!isManagedIssueList(latestIssues)) throw new Error('期刊列表格式无效，请刷新后台后重试');
     const latest = latestIssues.find((issue) => issue.id === editingIssueId.value);
     if (!latest || !Number.isSafeInteger(latest.editVersion) || latest.editVersion < 1) throw new Error('无法确认期刊的最新版本，请刷新后台后重试');
 
@@ -7309,13 +7113,13 @@ function logout(message = '') {
   orphanMediaRequestGeneration += 1;
   audioLibraryRequestGeneration += 1;
   token.value = '';
-  username.value = '';
   adminPermissions.value = null;
-  password.value = '';
-  loading.value = false;
   sessionExpiresAt.value = 0;
   overviewUpdatedAt.value = '';
-  overviewSyncError.value = '';
+  dashboardAreaErrors.value = {};
+  loadedDashboardAreas.clear();
+  loadingDashboardAreas.clear();
+  dashboardInitialized = false;
   overviewCounts.value = { members: null, contributions: null, reports: null };
   home.value = null;
   issues.value = [];
@@ -7433,7 +7237,7 @@ function logout(message = '') {
   localStorage.removeItem('myriad_she_admin_expires_at');
   if (sessionExpiryTimer) clearTimeout(sessionExpiryTimer);
   sessionExpiryTimer = null;
-  error.value = message;
+  emit('signedOut', message);
 }
 
 function logoutFromButton() {
@@ -7464,23 +7268,12 @@ onMounted(() => {
     token.value = '';
     sessionExpiresAt.value = 0;
   }
-  consumeWecomCallback();
-  if (!loggedIn.value) return;
-  if (!sessionExpiresAt.value || sessionExpiresAt.value <= Date.now()) {
+  if (!loggedIn.value || sessionExpiresAt.value <= Date.now()) {
     logout('后台登录已过期，请重新登录。');
     return;
   }
   scheduleSessionExpiry((sessionExpiresAt.value - Date.now()) / 1000);
-  const session = sessionGeneration;
-  const initialLoad = (async () => {
-    await loadAdminProfile();
-    if (!loggedIn.value || session !== sessionGeneration || adminPasswordChangeRequired.value) return;
-    startNotificationPolling();
-    await enterDashboardByPermissions();
-  })();
-  initialLoad.catch((caught) => {
-    if (session === sessionGeneration && loggedIn.value) error.value = caught instanceof Error ? caught.message : '加载失败';
-  });
+  void initializeWorkspace();
 });
 
 onBeforeUnmount(() => {
@@ -7489,49 +7282,14 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', handleNotificationWindowFocus);
   document.removeEventListener('visibilitychange', handleNotificationWindowFocus);
   resetAdminNotifications();
-  wecomQrInstance?.destroyed?.();
-  wecomQrInstance = null;
 });
 </script>
 
 <template>
-  <div class="app-frame" :class="{ 'login-frame': !loggedIn }">
+  <div class="app-frame">
     <a class="skip-link" href="#dashboard-content">跳到主要内容</a>
-    <main id="dashboard-content" class="shell" :class="{ 'dashboard-shell': loggedIn, 'login-shell': !loggedIn }" :aria-busy="dashboardLoading">
-    <section v-if="!loggedIn" class="login-layout" :class="{ 'wecom-open': wecomQrVisible }">
-      <div class="login-visual" aria-hidden="true">
-        <img src="/login-ms-brand.png?v=2" alt="" draggable="false" />
-      </div>
-      <section class="login-panel" aria-labelledby="login-brand">
-        <div class="login-panel-inner">
-          <h1 id="login-brand" class="login-brand">MYRIAD SHE</h1>
-          <div v-if="wecomQrVisible" class="wecom-login">
-            <div class="wecom-qr-frame">
-              <div id="wecom-qr" class="wecom-qr"></div>
-              <p v-if="wecomLoading" class="wecom-qr-loading">正在加载二维码…</p>
-            </div>
-            <p class="wecom-hint">请使用企业微信扫一扫</p>
-            <p v-if="wecomError" class="error login-error" role="alert">{{ wecomError }}</p>
-            <button type="button" class="wecom-back" @click="closeWecomLogin">返回账号登录</button>
-          </div>
-          <template v-else>
-            <form @submit.prevent="login">
-              <label>账号<input v-model="username" autocomplete="username" required /></label>
-              <label>密码<input v-model="password" type="password" autocomplete="current-password" required /></label>
-              <button :disabled="loading" type="submit">{{ loading ? '登录中…' : '登录' }}</button>
-            </form>
-            <div class="login-divider"><span>或</span></div>
-            <button type="button" class="wecom-login-button" :disabled="loading || wecomLoading" @click="openWecomLogin">
-              <span class="wecom-mark" aria-hidden="true">企</span>
-              企业微信扫码登录
-            </button>
-            <p v-if="wecomError" class="error login-error" role="alert">{{ wecomError }}</p>
-          </template>
-        </div>
-      </section>
-    </section>
-
-    <template v-else>
+    <main id="dashboard-content" class="shell dashboard-shell" :aria-busy="adminProfileLoading || dashboardLoading">
+    <template v-if="loggedIn">
       <section v-if="adminPasswordChangeRequired" class="login-panel password-rotation-panel" aria-labelledby="password-rotation-title">
         <p class="eyebrow">SECURITY / FIRST LOGIN</p><h1 id="password-rotation-title">先修改员工密码</h1>
         <p class="muted">首次登录或管理员重置密码后，必须设置新的个人密码才能进入后台。</p>
@@ -7610,7 +7368,7 @@ onBeforeUnmount(() => {
                 <Transition name="subnav" @enter="enterSubnav" @after-enter="afterEnterSubnav" @leave="leaveSubnav" @after-leave="afterLeaveSubnav"><nav v-if="isSystemSection(activeSection) && systemNavigationExpanded && !sidebarCollapsed" id="system-navigation" class="dashboard-subnav" aria-label="系统管理子菜单">
                   <button v-if="canAccessModule('settings')" class="dashboard-subtab" :class="{ active: activeSection === 'settings' }" :aria-current="activeSection === 'settings' ? 'page' : undefined" @click="openSystemSubsection('settings')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15 21 17.5 19.5 20l-2.7-.6a7 7 0 0 1-1.2.7l-.8 2.4h-3l-.8-2.4-1.2-.7L7.1 20l-1.5-2.5L7 15a7 7 0 0 1 0-1.4l-1.4-2.5 1.5-2.5 2.7.6a7 7 0 0 1 1.2-.7l.8-2.4h3l.8 2.4 1.2.7 2.7-.6 1.5 2.5-1.4 2.5a7 7 0 0 1 0 1.4Z" /></svg><span>系统设置</span></button>
                   <button v-if="canAccessModule('settings')" class="dashboard-subtab" :class="{ active: activeSection === 'store-settings' }" :aria-current="activeSection === 'store-settings' ? 'page' : undefined" @click="openSystemSubsection('store-settings')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8Z" /><path d="M9 9V7a3 3 0 0 1 6 0v2" /></svg><span>商城开放</span></button>
-                  <button v-if="canAccessModule('settings')" class="dashboard-subtab" :class="{ active: activeSection === 'status-machine' }" :aria-current="activeSection === 'status-machine' ? 'page' : undefined" @click="openSystemSubsection('status-machine')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M7 6h10M6.5 7.5l4.2 8.7M17.5 7.5l-4.2 8.7"/></svg><span>模块状态机</span></button>
+                  <button v-if="canAccessModule('settings')" class="dashboard-subtab" :class="{ active: activeSection === 'system-health' }" :aria-current="activeSection === 'system-health' ? 'page' : undefined" @click="openSystemSubsection('system-health')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M7 6h10M6.5 7.5l4.2 8.7M17.5 7.5l-4.2 8.7"/></svg><span>系统运行状态</span></button>
                   <button v-if="isSuperAdmin" class="dashboard-subtab" :class="{ active: activeSection === 'employees' }" :aria-current="activeSection === 'employees' ? 'page' : undefined" @click="openSystemSubsection('employees')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 5.5a3 3 0 0 1 0 5.8m1.2 2.3a5.5 5.5 0 0 1 3.3 5.1" /></svg><span>员工与权限</span></button>
                 </nav></Transition>
               </div>
@@ -7643,7 +7401,7 @@ onBeforeUnmount(() => {
             <div class="topbar-title" :key="currentView.title"><p class="eyebrow">MYRIAD SHE / {{ currentView.eyebrow }}</p><h1 tabindex="-1">{{ currentView.title }}</h1><p v-if="activeSection !== 'overview'" class="admin-page-description">{{ currentDestination?.description }}</p></div>
             <div class="topbar-actions">
               <button type="button" class="quiet admin-command-trigger" aria-label="快捷导航" aria-keyshortcuts="Control+k Meta+k" @click="openCommandMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><span>快速前往</span><kbd>⌘ / Ctrl K</kbd></button>
-              <button v-if="activeSection !== 'overview'" type="button" class="quiet admin-page-refresh" :disabled="currentPageRefreshing || dashboardLoading" :aria-busy="currentPageRefreshing" :aria-label="currentPageRefreshing ? '刷新中…' : '刷新页面'" title="刷新页面" @click="refreshCurrentPage"><svg :class="{ spinning: currentPageRefreshing }" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 11.5-1L20 9M4 15l2.5 3A7 7 0 0 0 18 17"/></svg><span>{{ currentPageRefreshing ? '刷新中…' : '刷新页面' }}</span></button>
+              <button v-if="activeSection !== 'overview' && activeSection !== 'system-health'" type="button" class="quiet admin-page-refresh" :disabled="currentPageRefreshing || dashboardLoading" :aria-busy="currentPageRefreshing" :aria-label="currentPageRefreshing ? '刷新中…' : '刷新页面'" title="刷新页面" @click="refreshCurrentPage"><svg :class="{ spinning: currentPageRefreshing }" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 11.5-1L20 9M4 15l2.5 3A7 7 0 0 0 18 17"/></svg><span>{{ currentPageRefreshing ? '刷新中…' : '刷新页面' }}</span></button>
               <div class="admin-notification">
                 <button
                   type="button"
@@ -7786,6 +7544,15 @@ onBeforeUnmount(() => {
         </div>
 </Teleport>
           <button v-if="showBackToTop" type="button" class="to-top" aria-label="回到顶部" title="回到顶部" @click="scrollToTop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
+          <div v-if="adminProfileLoadError" class="dashboard-load-errors" role="status">
+            <div><span>{{ adminProfileLoadError }}</span><button type="button" class="quiet" @click="initializeWorkspace">重试工作台</button></div>
+          </div>
+          <div v-if="visibleDashboardErrors.length" class="dashboard-load-errors" role="status">
+            <div v-for="failure in visibleDashboardErrors" :key="failure.area">
+              <span><strong>{{ failure.label }}</strong> · {{ failure.message }}</span>
+              <button type="button" class="quiet" @click="loadDashboard([failure.area])">重试{{ failure.label }}</button>
+            </div>
+          </div>
           <p v-if="dashboardLoading" class="loading-note" role="status" aria-live="polite">正在同步云端数据…</p>
       <EditorialWorkspace v-show="activeSection === 'overview'"
         :issue="overviewIssue" :issues="canAccessModule('journal') ? issues : []" :cover-url="overviewCoverUrl"
@@ -7796,471 +7563,374 @@ onBeforeUnmount(() => {
         @refresh="refreshCurrentPage" @journal="openJournalSubsection('journal-list')"
         @cover-error="invalidateOverviewCover"
       />
-      <section v-if="activeSection === 'content' && activeContentSection === 'journal-list'" id="journal-list" class="content-area">
-        <div class="journal-list-layout">
-          <aside class="panel issue-list-panel">
-            <div class="section-heading"><h3>全部期次</h3><div class="issue-list-heading-actions"><small>{{ issues.length }} 期</small><button type="button" class="quiet" @click="startNewIssue">＋ 新建期刊</button></div></div>
-            <div v-for="item in issues" :key="item.id" class="issue-list-row" :class="{ active: editingIssueId === item.id }">
-              <button type="button" class="issue-list-item" :class="{ active: editingIssueId === item.id }" @click="editIssue(item)"><strong><RichTextView inline :text="item.label" :rich-text="item.labelRichText" /> · <RichTextView inline :text="item.theme" :rich-text="item.themeRichText" /></strong><small><RichTextView inline :text="item.month" :rich-text="item.monthRichText" /> · {{ journalIssueStatusLabel(item.status) }} · v{{ item.publishedVersion }}</small></button>
-              <div class="issue-list-actions" aria-label="期刊操作">
+      <JournalIssueList v-if="activeSection === 'content' && activeContentSection === 'journal-list'"
+        :issues="issues" :home="home" :issue-form="issueForm" :editing-issue-id="editingIssueId" :editing-issue-edit-version="editingIssueEditVersion"
+        :edition="journalIssueEdition" :issue-field-errors="issueFieldErrors" :issue-action-busy="issueActionBusy"
+        :uploading="uploading" :issue-draft-dirty="issueDraftDirty" :issue-conflict="issueConflict" :issue-conflict-resolved="issueConflictResolved"
+        :journal-cover-title="journalCoverTitle" :journal-cover-title-rich-text="journalCoverTitleRichText"
+        :journal-question-title="journalQuestionTitle" :journal-question-title-rich-text="journalQuestionTitleRichText" :journal-current-issue="journalCurrentIssue"
+        :issue-save-message="issueSaveMessage" :issue-saved-at="issueSavedAt" :issue-history="issueHistory" :display-date="displayDate"
+        @new="startNewIssue" @edit="editIssue" @lifecycle="openIssueLifecycleAction"
+        @code="issueForm.code = $event; clearIssueFieldError('code')" @edition="journalIssueEdition = $event; clearIssueFieldError('edition')"
+        @field="setIssueBaseField" @rich-text="setIssueBaseRichText" @navigate="goToJournalSection"
+        @save="saveIssue" @publish="publishIssue" @history="loadIssueHistory" @preview="publishedPreview = 'issue'" @rebase="rebaseIssueEdits"
+      />
+      <JournalIssueEditor v-if="activeSection === 'content' && isJournalSection(activeContentSection) && activeContentSection !== 'journal-list'"
+        v-model="journalPageView" :journal-page-options="journalPageOptions" :show-journal-preview="showJournalPreview"
+        :issues="issues" :issue-form="issueForm" :editing-issue-id="editingIssueId" :editing-issue-edit-version="editingIssueEditVersion"
+        :uploading="uploading" :issue-draft-dirty="issueDraftDirty" :issue-conflict="issueConflict"
+        :issue-save-message="issueSaveMessage" :issue-saved-at="issueSavedAt" :journal-current-issue="journalCurrentIssue"
+        @save="saveIssue" @focus-field="focusModuleFromEditor" @select-issue="selectJournalIssue" @back="goToJournalSection('journal-list')"
+        @rebase="rebaseIssueEdits" @preview="publishedPreview = 'issue'" @publish="publishIssue"
+      >
+        <template #preview>
+          <template v-if="activeContentSection === 'journal-audio'">
+            <AudioPagePreview
+              :view="audioPreviewView"
+              :active-key="activeAudioKey"
+              :track-id="audioPreviewTrack?.id || ''"
+              :tracks="audioPreviewTracks"
+              :title="String(journalAudioModule?.title || '')"
+              :title-rich-text="String(journalAudioModule?.titleRichText || '')"
+              :subtitle="String(journalAudioModule?.subtitle || '')"
+              :subtitle-rich-text="String(journalAudioModule?.subtitleRichText || '')"
+              :issue-code="String(issueForm.code || '')"
+              :media-urls="audioPreviewMediaUrls"
+              @pick="pickAudioKey"
+              @open-detail="openAudioTrackDetail"
+            />
+          </template>
+          <template v-else-if="activeContentSection === 'journal-story' && storyEditorTab === 'detail'">
+            <StoryDetailPreview
+              :active-key="activeStoryDetailKey"
+              :issue-code="String(issueForm.code || '')"
+              :title="journalCoverTitle"
+              :title-rich-text="journalCoverTitleRichText"
+              :intro="storyDetailIntro"
+              :intro-rich-text="storyDetailIntroRichText"
+              :image-url="storyDetailImageUrl"
+              :alt-text="String(storyDetailModule?.altText || '')"
+              :caption-left="String(storyDetailModule?.detailCaptionLeft || storyDetailModule?.captionLeft || '')"
+              :caption-left-rich-text="String(storyDetailModule?.detailCaptionLeftRichText || storyDetailModule?.captionLeftRichText || '')"
+              :caption-right="String(storyDetailModule?.detailCaptionRight || '人物纪实')"
+              :caption-right-rich-text="String(storyDetailModule?.detailCaptionRightRichText || '')"
+              :source="String(storyDetailModule?.detailSource || '')"
+              :source-rich-text="String(storyDetailModule?.detailSourceRichText || '')"
+              :paragraph1="String(storyDetailModule?.detailParagraph1 || '')"
+              :paragraph1-rich-text="String(storyDetailModule?.detailParagraph1RichText || '')"
+              :paragraph2="String(storyDetailModule?.detailParagraph2 || '')"
+              :paragraph2-rich-text="String(storyDetailModule?.detailParagraph2RichText || '')"
+              :quote="String(storyDetailModule?.detailQuote || '')"
+              :quote-rich-text="String(storyDetailModule?.detailQuoteRichText || '')"
+              :official-article-url="String(storyDetailModule?.officialArticleUrl || '')"
+              @pick="pickStoryDetailKey"
+              @pick-from-home="editStoryHeadlineFromHome"
+            />
+          </template>
+          <template v-else>
+            <JournalHomePreview
+              :modules="issueForm.draftContent.sections"
+              :image-urls="issueModulePreviewUrls"
+              :background-image-url="homeBackgroundPreviewUrl"
+              :active-key="selectedIssueModuleId"
+              :issue-number="journalPreviewHeading.number"
+              :issue-number-rich-text="journalPreviewHeading.numberRichText"
+              :issue-edition="journalPreviewHeading.month"
+              :issue-edition-rich-text="journalPreviewHeading.monthRichText"
+              :issue-edition-suffix="journalPreviewHeading.editionSuffix"
+              :question-fallback="issueForm.question"
+              :question-fallback-rich-text="issueForm.questionRichText"
+              :theme-fallback="issueForm.theme"
+              :theme-fallback-rich-text="issueForm.themeRichText"
+              @pick="focusIssueModule"
+            />
+          </template>
+        </template>
+        <section v-if="activeContentSection === 'journal-home'" class="journal-meta-panel">
+          <div class="section-heading"><div><p class="eyebrow">ISSUE META</p><h3>刊期信息</h3></div><small>首页顶部显示</small></div>
+          <label>首页顶部介绍<input v-model="journalHomeIntroduction" maxlength="120" aria-describedby="home-introduction-help" /></label>
+          <p id="home-introduction-help" class="field-help">显示在首页品牌栏下方，最多 120 字。留空则隐藏；保存整份草稿并确认发布后生效。</p>
+          <div class="journal-meta-grid">
+            <div class="journal-meta-column">
+              <label class="journal-issue-field" data-issue-field="code" :class="{ 'is-invalid': issueFieldErrors.code }">期刊编号<input v-model="issueForm.code" required minlength="2" maxlength="64" :aria-invalid="Boolean(issueFieldErrors.code)" @input="clearIssueFieldError('code')" /><small v-if="issueFieldErrors.code" class="field-inline-error" role="alert">{{ issueFieldErrors.code }}</small></label>
+              <div class="journal-issue-field" data-issue-field="month" :class="{ 'is-invalid': issueFieldErrors.month }"><JournalRichTextField :model-value="issueForm.month" :rich-text="issueForm.monthRichText" label="刊期月份" :invalid="Boolean(issueFieldErrors.month)" :error="issueFieldErrors.month || ''" @update:model-value="setIssueBaseField('month', $event)" @update:rich-text="setIssueBaseRichText('month', $event)" /></div>
+              <label class="journal-issue-field" data-issue-field="edition" :class="{ 'is-invalid': issueFieldErrors.edition }">英文刊期标识<input v-model="journalIssueEdition" maxlength="40" placeholder="A CURATED EDITION" :aria-invalid="Boolean(issueFieldErrors.edition)" aria-describedby="issue-edition-help-edit" @input="clearIssueFieldError('edition')" /><small v-if="issueFieldErrors.edition" class="field-inline-error" role="alert">{{ issueFieldErrors.edition }}</small><small id="issue-edition-help-edit" class="field-help">显示在刊期月份右侧；留空后隐藏；保存草稿并确认发布后生效。</small></label>
+            </div>
+            <div class="journal-meta-column">
+              <div class="journal-issue-field" data-issue-field="label" :class="{ 'is-invalid': issueFieldErrors.label }"><JournalRichTextField :model-value="issueForm.label" :rich-text="issueForm.labelRichText" label="期刊标签" :invalid="Boolean(issueFieldErrors.label)" :error="issueFieldErrors.label || ''" @update:model-value="setIssueBaseField('label', $event)" @update:rich-text="setIssueBaseRichText('label', $event)" /></div>
+            </div>
+          </div>
+          <div class="journal-derived-grid">
+            <div><small>本期主题 · 取自封面标题</small><strong><RichTextView inline :text="journalCoverTitle" :rich-text="journalCoverTitleRichText" fallback="尚未填写" /></strong><button type="button" class="quiet" :disabled="!journalCoverModule" @click="selectJournalModule(journalCoverModule)">去修改封面</button></div>
+            <div><small>本期问题 · 取自主页问题栏目</small><strong><RichTextView inline :text="journalQuestionTitle" :rich-text="journalQuestionTitleRichText" fallback="尚未填写" /></strong><button type="button" class="quiet" :disabled="!journalQuestionModule" @click="selectJournalModule(journalQuestionModule)">去修改问题</button></div>
+          </div>
+        </section>
+        <section v-if="activeContentSection === 'journal-home'" class="journal-background-panel" aria-labelledby="home-background-title">
+          <div class="journal-background-thumb" :class="{ 'is-loading': homeBackgroundPreviewLoading }">
+            <img v-if="homeBackgroundPreviewUrl" :src="homeBackgroundPreviewUrl" alt="首页底图预览" />
+            <span v-else-if="homeBackgroundPreviewLoading">正在载入…</span>
+            <svg v-else class="journal-background-mark" viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="7" width="32" height="34" rx="3"/><circle cx="18" cy="17" r="3"/><path d="m11 34 9-10 6 6 4-4 7 8"/></svg>
+          </div>
+          <div class="journal-background-copy">
+            <p class="eyebrow">HOME BACKGROUND</p>
+            <h3 id="home-background-title">首页底图</h3>
+          </div>
+          <div class="journal-background-actions">
+            <button type="button" :disabled="uploading || issueConflict || homeBackgroundPreviewLoading" @click="openHomeBackgroundPicker">{{ issueForm.homeBackgroundObjectKey ? '替换底图' : '上传底图' }}</button>
+            <button v-if="issueForm.homeBackgroundObjectKey" type="button" class="quiet" :disabled="uploading || issueConflict" @click="removeHomeBackground">移除</button>
+          </div>
+          <p v-if="homeBackgroundError" class="error" role="alert">{{ homeBackgroundError }}</p>
+          <input ref="homeBackgroundFileInput" class="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" @change="selectHomeBackgroundFile" />
+        </section>
+        <div v-if="activeContentSection === 'journal-story'" class="story-editor-guidance">
+          <p class="field-help">{{ storyEditorTab === 'home' ? '首页那张人物纪实卡片：图片、引言与图上两行说明。' : '点进卡片后的独立页面：图片说明、文章来源、正文两段、结尾引言与公众号链接保存后一起生效。' }}</p>
+        </div>
+        <div v-if="activeContentSection !== 'journal-discussion' && (activeContentSection !== 'journal-story' || storyEditorTab === 'home')" class="journal-module-toolbar-wrap">
+          <div class="issue-module-toolbar"><h3>{{ journalModuleWorkspaceTitle }}</h3><select v-if="journalAddableModuleTypes.length" aria-label="新增栏目类型" @change="(event) => { const target = event.target as HTMLSelectElement; if (target.value) { addIssueModule(target.value as ManagedIssueModule['type']); target.value = ''; } }"><option value="">＋ 新增栏目</option><option v-for="type in journalAddableModuleTypes" :key="type" :value="type">{{ issueModuleTypeLabel(type) }}</option></select></div>
+          <p class="field-help">选择一个栏目进行编辑；启用、排序与删除只改这份草稿。保存会写入整期，发布也会整期一起生效。</p>
+          <TransitionGroup name="editorial-order" tag="nav" class="issue-module-picker" aria-label="选择要编辑的栏目"><button v-for="(module, index) in issueForm.draftContent.sections" v-show="isIssueModuleVisibleInJournalSection(module)" :key="module.id" type="button" :class="{ active: selectedIssueModuleId === module.id }" :aria-pressed="selectedIssueModuleId === module.id" @click="selectedIssueModuleId = module.id"><small>{{ String(index + 1).padStart(2, '0') }}</small><span>{{ issueModuleLabel(module) }}</span><em :class="{ 'is-hidden': !module.enabled }">{{ module.enabled ? '显示' : '隐藏' }}</em></button></TransitionGroup>
+          <p v-if="!issueForm.draftContent.sections.some(isIssueModuleVisibleInJournalSection)" class="field-help">这个模块还没有栏目。到「首页策展」新增对应栏目后再回来编辑。</p>
+        </div>
+        <details v-if="activeContentSection === 'journal-discussion'" class="issue-module-details discussion-editor-details" open>
+          <summary>本期讨论页文案与示例对话</summary>
+          <p class="field-help">示例经历与编辑追问只用于排版演示。用户主动保存的正文会进入审核队列并加密存储；本编辑器只维护固定文案与示例，不会自动发布用户内容。</p>
+          <div class="discussion-save-bar">
+            <div>
+              <strong>独立保存与发布</strong>
+              <p class="field-help">这里只更新本期讨论页，不需要重发整期期刊。发布后小程序会读取新版讨论内容；读者分享的发布与精华在「一起谈谈内容」中处理，会员发布权限在「一起谈谈权限」中单独管理。</p>
+              <p v-if="discussionPageLoading" class="muted" role="status">正在读取本期讨论的独立草稿…</p>
+              <p v-else-if="discussionPagePublishedVersion" class="field-help">线上：第 {{ discussionPagePublishedVersion }} 版<span v-if="discussionPagePublishedAt"> · {{ displayDate(discussionPagePublishedAt) }}</span></p>
+              <p v-else class="field-help">线上尚未单独发布；小程序当前仍显示整期发布时的讨论内容。</p>
+              <p v-if="discussionPageMessage" class="status-message" role="status">{{ discussionPageMessage }}</p>
+              <p v-if="discussionPageError" class="error" role="alert">{{ discussionPageError }}</p>
+            </div>
+            <div class="form-actions">
+              <button type="button" class="quiet" :disabled="discussionPageLoading || discussionPageSaving || discussionPagePublishing" @click="saveDiscussionPage(false)">{{ discussionPageSaving ? '保存中…' : '保存讨论草稿' }}</button>
+              <button type="button" :disabled="discussionPageLoading || discussionPageSaving || discussionPagePublishing" @click="saveDiscussionPage(true)">{{ discussionPagePublishing ? '发布中…' : '发布本期讨论' }}</button>
+            </div>
+          </div>
+          <div class="discussion-copy-grid">
+            <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.number" :rich-text="discussionCopyRichText('number')" label="栏目序号" @update:rich-text="setDiscussionCopyRichText('number', $event)" /></div>
+            <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.kicker" :rich-text="discussionCopyRichText('kicker')" label="栏目眉题" @update:rich-text="setDiscussionCopyRichText('kicker', $event)" /></div>
+            <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.issueLine" :rich-text="discussionCopyRichText('issueLine')" label="期刊提示" @update:rich-text="setDiscussionCopyRichText('issueLine', $event)" /></div>
+            <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.title" :rich-text="discussionCopyRichText('title')" label="主标题" @update:rich-text="setDiscussionCopyRichText('title', $event)" /></div>
+            <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.intro" :rich-text="discussionCopyRichText('intro')" label="开场提问" @update:rich-text="setDiscussionCopyRichText('intro', $event)" /></div>
+            <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.paragraph1" :rich-text="discussionCopyRichText('paragraph1')" label="第一段" @update:rich-text="setDiscussionCopyRichText('paragraph1', $event)" /></div>
+            <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.paragraph2" :rich-text="discussionCopyRichText('paragraph2')" label="第二段" @update:rich-text="setDiscussionCopyRichText('paragraph2', $event)" /></div>
+            <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.paragraph3" :rich-text="discussionCopyRichText('paragraph3')" label="第三段" @update:rich-text="setDiscussionCopyRichText('paragraph3', $event)" /></div>
+            <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.writeAction" :rich-text="discussionCopyRichText('writeAction')" label="写入按钮" @update:rich-text="setDiscussionCopyRichText('writeAction', $event)" /></div>
+            <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.voicesTitle" :rich-text="discussionCopyRichText('voicesTitle')" label="讨论区标题" @update:rich-text="setDiscussionCopyRichText('voicesTitle', $event)" /></div>
+            <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.exampleBadge" :rich-text="discussionCopyRichText('exampleBadge')" label="示例标记" @update:rich-text="setDiscussionCopyRichText('exampleBadge', $event)" /></div>
+            <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.exampleNotice" :rich-text="discussionCopyRichText('exampleNotice')" label="示例说明" @update:rich-text="setDiscussionCopyRichText('exampleNotice', $event)" /></div>
+            <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.selfEyebrow" :rich-text="discussionCopyRichText('selfEyebrow')" label="私密观察眉题" @update:rich-text="setDiscussionCopyRichText('selfEyebrow', $event)" /></div>
+            <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.selfTitle" :rich-text="discussionCopyRichText('selfTitle')" label="私密观察标题" @update:rich-text="setDiscussionCopyRichText('selfTitle', $event)" /></div>
+            <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.selfBody" :rich-text="discussionCopyRichText('selfBody')" label="私密观察说明" @update:rich-text="setDiscussionCopyRichText('selfBody', $event)" /></div>
+            <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.selfAction" :rich-text="discussionCopyRichText('selfAction')" label="私密观察按钮" @update:rich-text="setDiscussionCopyRichText('selfAction', $event)" /></div>
+            <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.composeTitle" :rich-text="discussionCopyRichText('composeTitle')" label="写作页标题" @update:rich-text="setDiscussionCopyRichText('composeTitle', $event)" /></div>
+            <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.composeHeading" :rich-text="discussionCopyRichText('composeHeading')" label="写作页主标题" @update:rich-text="setDiscussionCopyRichText('composeHeading', $event)" /></div>
+            <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.composeFieldLabel" :rich-text="discussionCopyRichText('composeFieldLabel')" label="写作字段名称" @update:rich-text="setDiscussionCopyRichText('composeFieldLabel', $event)" /></div>
+            <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.composePlaceholder" :rich-text="discussionCopyRichText('composePlaceholder')" label="输入提示" @update:rich-text="setDiscussionCopyRichText('composePlaceholder', $event)" /></div>
+            <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.composePreviewAction" :rich-text="discussionCopyRichText('composePreviewAction')" label="写作页主按钮文字" @update:rich-text="setDiscussionCopyRichText('composePreviewAction', $event)" /></div>
+            <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.composeSaveAction" :rich-text="discussionCopyRichText('composeSaveAction')" label="预览页确认提交按钮文字" @update:rich-text="setDiscussionCopyRichText('composeSaveAction', $event)" /></div>
+            <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.composeDiscardAction" :rich-text="discussionCopyRichText('composeDiscardAction')" label="放弃操作文字" @update:rich-text="setDiscussionCopyRichText('composeDiscardAction', $event)" /></div>
+          </div>
+          <section class="discussion-detail-copy">
+            <div class="discussion-detail-copy-heading">
+              <div><p class="eyebrow">THREAD DETAIL</p><h4>一段对话详情页</h4></div>
+              <small>小程序 pages/discussion-thread</small>
+            </div>
+            <p class="field-help">配置首页进入“查看这段对话”后的导航、标题、来源标签、互动按钮、说明和页尾文字。回应来源文案中可使用 {author} 占位符；未填写时会自动使用小程序内置默认文案。</p>
+            <div class="discussion-copy-grid">
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailNavTitle" :rich-text="discussionCopyRichText('detailNavTitle')" label="顶部导航标题" @update:rich-text="setDiscussionCopyRichText('detailNavTitle', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailKicker" :rich-text="discussionCopyRichText('detailKicker')" label="详情页眉题" @update:rich-text="setDiscussionCopyRichText('detailKicker', $event)" /></div>
+              <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailTitle" :rich-text="discussionCopyRichText('detailTitle')" label="详情页主标题" @update:rich-text="setDiscussionCopyRichText('detailTitle', $event)" /></div>
+              <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailNote" :rich-text="discussionCopyRichText('detailNote')" label="标题下提示" @update:rich-text="setDiscussionCopyRichText('detailNote', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.exampleLabel" :rich-text="discussionCopyRichText('exampleLabel')" label="示例来源标签" @update:rich-text="setDiscussionCopyRichText('exampleLabel', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.communityLabel" :rich-text="discussionCopyRichText('communityLabel')" label="读者分享标签" @update:rich-text="setDiscussionCopyRichText('communityLabel', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.featuredLabel" :rich-text="discussionCopyRichText('featuredLabel')" label="精华标签" @update:rich-text="setDiscussionCopyRichText('featuredLabel', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.localLabel" :rich-text="discussionCopyRichText('localLabel')" label="本机发言标签" @update:rich-text="setDiscussionCopyRichText('localLabel', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.repliesTitle" :rich-text="discussionCopyRichText('repliesTitle')" label="回应区标题" @update:rich-text="setDiscussionCopyRichText('repliesTitle', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.replyAction" :rich-text="discussionCopyRichText('replyAction')" label="回应按钮前缀" @update:rich-text="setDiscussionCopyRichText('replyAction', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.reportAction" :rich-text="discussionCopyRichText('reportAction')" label="举报按钮文字" @update:rich-text="setDiscussionCopyRichText('reportAction', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.reportedAction" :rich-text="discussionCopyRichText('reportedAction')" label="已举报文字" @update:rich-text="setDiscussionCopyRichText('reportedAction', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.replyContextExample" :rich-text="discussionCopyRichText('replyContextExample')" label="示例回应来源（用 {author}）" @update:rich-text="setDiscussionCopyRichText('replyContextExample', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.replyContextCommunity" :rich-text="discussionCopyRichText('replyContextCommunity')" label="读者回应来源（用 {author}）" @update:rich-text="setDiscussionCopyRichText('replyContextCommunity', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.footerPrimary" :rich-text="discussionCopyRichText('footerPrimary')" label="页尾主按钮" @update:rich-text="setDiscussionCopyRichText('footerPrimary', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.footerSecondary" :rich-text="discussionCopyRichText('footerSecondary')" label="页尾次按钮" @update:rich-text="setDiscussionCopyRichText('footerSecondary', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailMoreTitle" :rich-text="discussionCopyRichText('detailMoreTitle')" label="更多说明弹窗标题" @update:rich-text="setDiscussionCopyRichText('detailMoreTitle', $event)" /></div>
+              <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailMoreBody" :rich-text="discussionCopyRichText('detailMoreBody')" label="更多说明弹窗正文" @update:rich-text="setDiscussionCopyRichText('detailMoreBody', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailLoading" :rich-text="discussionCopyRichText('detailLoading')" label="加载中文案" @update:rich-text="setDiscussionCopyRichText('detailLoading', $event)" /></div>
+              <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailRetry" :rich-text="discussionCopyRichText('detailRetry')" label="重新读取文字" @update:rich-text="setDiscussionCopyRichText('detailRetry', $event)" /></div>
+            </div>
+          </section>
+          <div class="discussion-thread-toolbar"><h4>读者经历与回应</h4><button type="button" class="quiet" :disabled="issueForm.draftContent.discussion.threads.length >= 20" @click="addDiscussionThread">＋ 添加示例经历</button></div>
+          <article v-for="(thread, threadIndex) in issueForm.draftContent.discussion.threads" :key="thread.id" class="discussion-thread-editor">
+            <header><strong>{{ String(threadIndex + 1).padStart(2, '0') }} · 示例经历</strong><button type="button" class="quiet" :disabled="threadIndex === 0" aria-label="上移示例经历" @click="moveDiscussionThread(threadIndex, -1)">↑</button><button type="button" class="quiet" :disabled="threadIndex === issueForm.draftContent.discussion.threads.length - 1" aria-label="下移示例经历" @click="moveDiscussionThread(threadIndex, 1)">↓</button><button type="button" class="quiet danger" @click="removeDiscussionThread(threadIndex)">删除经历</button></header>
+            <label>示例称呼<input v-model="thread.author" required maxlength="40" /></label>
+            <div><JournalRichTextField v-model="thread.body" v-model:rich-text="thread.bodyRichText" label="经历正文" /></div>
+            <div class="discussion-thread-toolbar"><strong>编辑回应</strong><button type="button" class="quiet" :disabled="thread.replies.length >= 20" @click="addDiscussionReply(threadIndex)">＋ 添加回应</button></div>
+            <div v-for="(reply, replyIndex) in thread.replies" :key="reply.id" class="discussion-reply-editor">
+              <div class="discussion-reply-toolbar"><label>回应署名<input v-model="reply.author" required maxlength="40" /></label><button type="button" class="quiet" :disabled="replyIndex === 0" aria-label="上移回应" @click="moveDiscussionReply(threadIndex, replyIndex, -1)">↑</button><button type="button" class="quiet" :disabled="replyIndex === thread.replies.length - 1" aria-label="下移回应" @click="moveDiscussionReply(threadIndex, replyIndex, 1)">↓</button><button type="button" class="quiet danger" @click="removeDiscussionReply(threadIndex, replyIndex)">删除回应</button></div>
+              <div><JournalRichTextField v-model="reply.body" v-model:rich-text="reply.bodyRichText" label="回应正文" /></div>
+            </div>
+          </article>
+          <details class="issue-preview-disclosure discussion-live-preview">
+            <summary><span>手机页面预览</span><span>内容随下方草稿修改</span></summary>
+            <div class="discussion-phone-preview">
+              <header><span>‹</span><strong>本期讨论</strong><span>···</span></header>
+              <div class="discussion-phone-body">
+                <small><RichTextView inline :text="discussionCopyText('number')" :rich-text="discussionCopyRichText('number')" />　<RichTextView inline :text="discussionCopyText('kicker')" :rich-text="discussionCopyRichText('kicker')" /></small>
+                <p class="discussion-phone-issue"><RichTextView inline :text="discussionCopyText('issueLine')" :rich-text="discussionCopyRichText('issueLine')" /></p>
+                <h3><RichTextView inline :text="discussionCopyText('title')" :rich-text="discussionCopyRichText('title')" /></h3><p><RichTextView inline :text="discussionCopyText('intro')" :rich-text="discussionCopyRichText('intro')" /></p>
+                <p><RichTextView inline :text="discussionCopyText('paragraph1')" :rich-text="discussionCopyRichText('paragraph1')" /></p><p><RichTextView inline :text="discussionCopyText('paragraph2')" :rich-text="discussionCopyRichText('paragraph2')" /></p><p><RichTextView inline :text="discussionCopyText('paragraph3')" :rich-text="discussionCopyRichText('paragraph3')" /></p>
+                <div class="discussion-phone-link"><RichTextView inline :text="discussionCopyText('writeAction')" :rich-text="discussionCopyRichText('writeAction')" /> <span>↗</span></div>
+                <section v-for="thread in issueForm.draftContent.discussion.threads" :key="thread.id"><small>{{ thread.author }}　示例</small><RichTextView :text="thread.body" :rich-text="thread.bodyRichText || ''" /><article v-for="reply in thread.replies" :key="reply.id"><small>{{ reply.author }} · 示例</small><RichTextView :text="reply.body" :rich-text="reply.bodyRichText || ''" /></article></section>
+                <section><small><RichTextView inline :text="discussionCopyText('selfEyebrow')" :rich-text="discussionCopyRichText('selfEyebrow')" /></small><h3><RichTextView inline :text="discussionCopyText('selfTitle')" :rich-text="discussionCopyRichText('selfTitle')" /></h3><p><RichTextView inline :text="discussionCopyText('selfBody')" :rich-text="discussionCopyRichText('selfBody')" /></p></section>
+              </div>
+            </div>
+          </details>
+          <details class="issue-preview-disclosure discussion-live-preview">
+            <summary><span>一段对话详情页手机预览</span><span>使用第一条示例经历</span></summary>
+            <div class="discussion-phone-preview discussion-thread-phone-preview">
+              <header><span>‹</span><strong><RichTextView inline :text="discussionCopyText('detailNavTitle')" :rich-text="discussionCopyRichText('detailNavTitle')" /></strong><span>···</span></header>
+              <div class="discussion-phone-body">
+                <small><RichTextView inline :text="discussionCopyText('number')" :rich-text="discussionCopyRichText('number')" />　<RichTextView inline :text="discussionCopyText('detailKicker')" :rich-text="discussionCopyRichText('detailKicker')" /></small>
+                <h3><RichTextView inline :text="discussionCopyText('detailTitle')" :rich-text="discussionCopyRichText('detailTitle')" /></h3>
+                <p><RichTextView inline :text="discussionCopyText('intro')" :rich-text="discussionCopyRichText('intro')" /></p>
+                <p class="discussion-thread-preview-note"><RichTextView inline :text="discussionCopyText('detailNote')" :rich-text="discussionCopyRichText('detailNote')" /></p>
+                <section v-if="issueForm.draftContent.discussion.threads[0]" class="discussion-thread-preview-origin">
+                  <small><strong>{{ issueForm.draftContent.discussion.threads[0].author }}</strong>　<RichTextView inline :text="discussionCopyText('exampleLabel')" :rich-text="discussionCopyRichText('exampleLabel')" /></small>
+                  <RichTextView :text="issueForm.draftContent.discussion.threads[0].body" :rich-text="issueForm.draftContent.discussion.threads[0].bodyRichText || ''" />
+                  <div class="discussion-thread-preview-actions">
+                    <span><RichTextView inline :text="discussionCopyText('replyAction')" :rich-text="discussionCopyRichText('replyAction')" /> {{ issueForm.draftContent.discussion.threads[0].author }} ↗</span>
+                    <span><RichTextView inline :text="discussionCopyText('reportAction')" :rich-text="discussionCopyRichText('reportAction')" /></span>
+                  </div>
+                </section>
+                <section v-if="issueForm.draftContent.discussion.threads[0]" class="discussion-thread-preview-replies">
+                  <h4><RichTextView inline :text="discussionCopyText('repliesTitle')" :rich-text="discussionCopyRichText('repliesTitle')" /></h4>
+                  <article v-for="reply in issueForm.draftContent.discussion.threads[0].replies.slice(0, 2)" :key="reply.id">
+                    <small><strong>{{ reply.author }}</strong>　<RichTextView inline :text="discussionCopyText('exampleLabel')" :rich-text="discussionCopyRichText('exampleLabel')" /></small>
+                    <RichTextView :text="reply.body" :rich-text="reply.bodyRichText || ''" />
+                  </article>
+                </section>
+                <div class="discussion-thread-preview-footer"><span><RichTextView inline :text="discussionCopyText('footerPrimary')" :rich-text="discussionCopyRichText('footerPrimary')" /> <small>→</small></span><span><RichTextView inline :text="discussionCopyText('footerSecondary')" :rich-text="discussionCopyRichText('footerSecondary')" /> <small>→</small></span></div>
+              </div>
+            </div>
+          </details>
+          <details class="issue-preview-disclosure discussion-live-preview">
+            <summary><span>写作页面手机预览</span><span>草稿文案预览，不会发布</span></summary>
+            <div class="discussion-phone-preview discussion-compose-phone-preview">
+              <header><span>‹</span><strong><RichTextView inline :text="discussionCopyText('composeTitle')" :rich-text="discussionCopyRichText('composeTitle')" /></strong><span>···</span></header>
+              <div class="discussion-phone-body">
+                <small><RichTextView inline :text="discussionCopyText('number')" :rich-text="discussionCopyRichText('number')" />　<RichTextView inline :text="discussionCopyText('composeTitle')" :rich-text="discussionCopyRichText('composeTitle')" /></small>
+                <h3><RichTextView inline :text="discussionCopyText('composeHeading')" :rich-text="discussionCopyRichText('composeHeading')" /></h3>
+                <p><RichTextView inline :text="discussionCopyText('intro')" :rich-text="discussionCopyRichText('intro')" /></p>
+                <div class="discussion-compose-preview-label"><RichTextView inline :text="discussionCopyText('composeFieldLabel')" :rich-text="discussionCopyRichText('composeFieldLabel')" /></div>
+                <div class="discussion-compose-preview-input"><RichTextView inline :text="discussionCopyText('composePlaceholder')" :rich-text="discussionCopyRichText('composePlaceholder')" /></div>
+                <div class="discussion-compose-preview-count">0 / 2000</div>
+                <div class="discussion-phone-primary">
+                  <div class="discussion-phone-primary-copy">
+                    <RichTextView inline :text="discussionCopyText('composePreviewAction')" :rich-text="discussionCopyRichText('composePreviewAction')" />
+                    <small>下一步：预览确认后，提交审核</small>
+                  </div>
+                  <span>→</span>
+                </div>
+                <div class="discussion-compose-preview-actions"><span>保存草稿并退出</span><span><RichTextView inline :text="discussionCopyText('composeDiscardAction')" :rich-text="discussionCopyRichText('composeDiscardAction')" /></span></div>
+              </div>
+            </div>
+          </details>
+        </details>
+        <datalist id="issue-module-page-presets"><option value="/pages/home/index">首页</option><option value="/pages/story-detail/index?id=story">人物故事</option><option value="/pages/audio/index">本期微声音</option><option value="/pages/practice/index">实践</option><option value="/pages/about/index">关于</option><option value="/pages/archive/index">往期档案</option><option value="/pages/daily-objects/index">日常之物</option><option value="/pages/shared-practice/index">共同实践</option><option value="/pages/contact-support/index">联系客服</option></datalist>
+                    <section v-if="activeContentSection === 'journal-story' && storyEditorTab === 'detail'" class="story-detail-editor" @focusin="focusStoryDetailField">
+          <div class="section-heading"><div><p class="eyebrow">STORY DETAIL</p><h3>人物故事详情页</h3></div><small>小程序 pages/story-detail</small></div>
+          <template v-if="storyDetailModule">
+            <div class="form-grid">
+              <div data-story-field="caption-left"><JournalRichTextField :model-value="issueModuleString(storyDetailModule, 'detailCaptionLeft')" :rich-text="issueModuleString(storyDetailModule, 'detailCaptionLeftRichText')" label="详情图片左侧说明" @update:model-value="setIssueModuleString(storyDetailModule, 'detailCaptionLeft', $event)" @update:rich-text="setIssueModuleString(storyDetailModule, 'detailCaptionLeftRichText', $event)" /></div>
+              <div data-story-field="caption-right"><JournalRichTextField :model-value="issueModuleString(storyDetailModule, 'detailCaptionRight')" :rich-text="issueModuleString(storyDetailModule, 'detailCaptionRightRichText')" label="详情图片右侧说明" @update:model-value="setIssueModuleString(storyDetailModule, 'detailCaptionRight', $event)" @update:rich-text="setIssueModuleString(storyDetailModule, 'detailCaptionRightRichText', $event)" /></div>
+              <div data-story-field="source"><JournalRichTextField :model-value="issueModuleString(storyDetailModule, 'detailSource')" :rich-text="issueModuleString(storyDetailModule, 'detailSourceRichText')" label="文章来源说明" @update:model-value="setIssueModuleString(storyDetailModule, 'detailSource', $event)" @update:rich-text="setIssueModuleString(storyDetailModule, 'detailSourceRichText', $event)" /></div>
+              <label data-story-field="article-url">公众号文章链接<input type="url" :value="String(storyDetailModule.officialArticleUrl || '')" maxlength="2048" placeholder="https://mp.weixin.qq.com/s/..." @input="setIssueModuleText(storyDetailModule, 'officialArticleUrl', $event)" /></label>
+              <div data-story-field="paragraph1"><JournalRichTextField :model-value="issueModuleString(storyDetailModule, 'detailParagraph1')" :rich-text="issueModuleString(storyDetailModule, 'detailParagraph1RichText')" label="故事正文第一段" @update:model-value="setIssueModuleString(storyDetailModule, 'detailParagraph1', $event)" @update:rich-text="setIssueModuleString(storyDetailModule, 'detailParagraph1RichText', $event)" /></div>
+              <div data-story-field="paragraph2"><JournalRichTextField :model-value="issueModuleString(storyDetailModule, 'detailParagraph2')" :rich-text="issueModuleString(storyDetailModule, 'detailParagraph2RichText')" label="故事正文第二段" @update:model-value="setIssueModuleString(storyDetailModule, 'detailParagraph2', $event)" @update:rich-text="setIssueModuleString(storyDetailModule, 'detailParagraph2RichText', $event)" /></div>
+              <div data-story-field="quote"><JournalRichTextField :model-value="issueModuleString(storyDetailModule, 'detailQuote')" :rich-text="issueModuleString(storyDetailModule, 'detailQuoteRichText')" label="结尾引言" @update:model-value="setIssueModuleString(storyDetailModule, 'detailQuote', $event)" @update:rich-text="setIssueModuleString(storyDetailModule, 'detailQuoteRichText', $event)" /></div>
+            </div>
+          </template>
+          <p v-else class="field-help">这一期还没有「人物纪实」栏目，先到「首页策展」补一个再回来。</p>
+        </section>
+        <div v-if="activeContentSection !== 'journal-discussion' && (activeContentSection !== 'journal-story' || storyEditorTab === 'home')" class="issue-module-list">
+          <JournalModuleEditor v-for="(module, index) in issueForm.draftContent.sections" :key="module.id"
+            v-show="selectedIssueModuleId === module.id && isIssueModuleVisibleInJournalSection(module)"
+            :module="module" :index="index" :count="issueForm.draftContent.sections.length" :issue-field-errors="issueFieldErrors"
+            @toggle="module.enabled = $event" @move="moveIssueModule(index, $event)" @remove="removeIssueModule(index)"
+            @upload-image="selectIssueModuleFile(module, $event)" @link-type="setIssueModuleLinkType(module, $event)"
+            @edit-field="(field, value) => setIssueModuleString(module, field, value)"
+            @input-field="(field, event) => setIssueModuleText(module, field, event)"
+          >
+          <section v-if="module.type === 'audio'" class="issue-audio-editor" @focusin="focusAudioField">
+            <p class="field-help">最多可添加 20 段，每段可以是声音或视频；至少 1 段有可播放文件即可。每段可配置最多 8 个详情页操作模块（小程序页面、网站或分享）。视频建议使用 MP4（H.264），单个文件不超过 200 MB。发布后小程序才会显示更新。</p>
+            <div class="form-grid">
+              <div data-audio-field="hero:title"><div><JournalRichTextField :model-value="issueModuleString(module, 'title')" :rich-text="issueModuleString(module, 'titleRichText')" label="列表页标题" @update:model-value="setIssueModuleString(module, 'title', $event)" @update:rich-text="setIssueModuleString(module, 'titleRichText', $event)" /></div></div>
+              <div data-audio-field="hero:subtitle"><div><JournalRichTextField :model-value="issueModuleString(module, 'subtitle')" :rich-text="issueModuleString(module, 'subtitleRichText')" label="列表页副标题" @update:model-value="setIssueModuleString(module, 'subtitle', $event)" @update:rich-text="setIssueModuleString(module, 'subtitleRichText', $event)" /></div></div>
+            </div>
+            <article v-for="(track, trackIndex) in issueAudioTracks(module)" :key="track.id" :data-audio-track="track.id" class="issue-audio-track">
+              <header><strong>{{ trackIndex === 0 ? '主微声音' : `更多微声音 ${String(trackIndex + 1).padStart(2, '0')}` }}</strong><span class="issue-audio-kind">{{ track.mediaType === 'video' ? '视频' : '声音' }}</span><button v-if="trackIndex > 0" type="button" class="quiet danger" :disabled="uploading" @click="removeIssueAudioTrack(module, trackIndex)">移除</button></header>
+              <div class="form-grid">
+                <label :data-audio-field="`track:${track.id}:type`">媒体类型<select :value="track.mediaType" :disabled="uploading" @change="setIssueAudioTrackMediaType(track, module, $event)"><option value="audio">声音</option><option value="video">视频</option></select></label>
+                <div :data-audio-field="`track:${track.id}:title`"><JournalRichTextField :model-value="issueAudioTrackString(track, 'title')" :rich-text="track.titleRichText || ''" label="列表标题" @update:model-value="setIssueAudioTrackPlainText(track, 'title', $event)" @update:rich-text="setIssueAudioTrackRichText(track, 'title', $event)" /></div>
+                <label :data-audio-field="`track:${track.id}:duration`">时长文字<input :value="track.duration" maxlength="20" placeholder="01:12" @input="setIssueAudioTrackText(track, 'duration', $event)" /></label>
+                <label :data-audio-field="`track:${track.id}:file`">上传 / 替换{{ track.mediaType === 'video' ? '视频' : '音频' }}<input type="file" :accept="track.mediaType === 'video' ? 'video/mp4,video/quicktime,video/webm' : 'audio/mpeg,audio/mp4,audio/wav,audio/x-m4a'" :disabled="uploading" @change="selectIssueAudioTrackFile(module, track, $event)" /></label>
+                <label :data-audio-field="`track:${track.id}:file`">媒体对象路径<input :value="track.mediaType === 'video' ? String(track.videoObjectKey || '') : String(track.audioObjectKey || '')" :placeholder="track.mediaType === 'video' ? 'content/video/...' : 'content/audio/...'" readonly /></label>
+              </div>
+              <video v-if="track.mediaType === 'video' && issueModulePreviewUrls[issueAudioTrackPreviewKey(module.id, track.id)]" class="media-preview-video" controls preload="metadata" :src="issueModulePreviewUrls[issueAudioTrackPreviewKey(module.id, track.id)]">当前浏览器不支持视频预览</video>
+              <audio v-else-if="issueModulePreviewUrls[issueAudioTrackPreviewKey(module.id, track.id)]" class="media-preview-audio" controls preload="none" :src="issueModulePreviewUrls[issueAudioTrackPreviewKey(module.id, track.id)]">当前浏览器不支持音频试听</audio>
+              <div class="audio-field-grid">
+                <div :data-audio-field="`track:${track.id}:detailTitle`"><JournalRichTextField :model-value="issueAudioTrackString(track, 'detailTitle')" :rich-text="track.detailTitleRichText || ''" label="详情页标题" @update:model-value="setIssueAudioTrackPlainText(track, 'detailTitle', $event)" @update:rich-text="setIssueAudioTrackRichText(track, 'detailTitle', $event)" /></div>
+                <div :data-audio-field="`track:${track.id}:subtitle`"><JournalRichTextField :model-value="issueAudioTrackString(track, 'subtitle')" :rich-text="track.subtitleRichText || ''" label="引言说明" @update:model-value="setIssueAudioTrackPlainText(track, 'subtitle', $event)" @update:rich-text="setIssueAudioTrackRichText(track, 'subtitle', $event)" /></div>
+                <div :data-audio-field="`track:${track.id}:description`"><JournalRichTextField :model-value="issueAudioTrackString(track, 'description')" :rich-text="track.descriptionRichText || ''" label="这段声音 / 视频的解释" @update:model-value="setIssueAudioTrackPlainText(track, 'description', $event)" @update:rich-text="setIssueAudioTrackRichText(track, 'description', $event)" /></div>
+                <div :data-audio-field="`track:${track.id}:quote`"><JournalRichTextField :model-value="issueAudioTrackString(track, 'quote')" :rich-text="track.quoteRichText || ''" label="引言" @update:model-value="setIssueAudioTrackPlainText(track, 'quote', $event)" @update:rich-text="setIssueAudioTrackRichText(track, 'quote', $event)" /></div>
+                <div class="audio-field-wide" :data-audio-field="`track:${track.id}:transcript`"><JournalRichTextField :model-value="issueAudioTrackString(track, 'transcript')" :rich-text="track.transcriptRichText || ''" label="音频文字稿" @update:model-value="setIssueAudioTrackPlainText(track, 'transcript', $event)" @update:rich-text="setIssueAudioTrackRichText(track, 'transcript', $event)" /></div>
+              </div>
+              <details class="issue-module-details issue-audio-actions-editor" :data-audio-field="`track:${track.id}:actions`" open>
+                <summary><span>详情页操作</span><span class="issue-audio-action-count">{{ (track.actions || []).length }} / {{ maxIssueAudioActions }}</span></summary>
+                <div class="issue-audio-actions-body">
+                  <p class="field-help">按钮将按添加顺序显示在微声音正文下方，可用于分享或跳转。</p>
+                  <div v-for="(action, actionIndex) in (track.actions || [])" :key="action.id" class="issue-audio-action-row">
+                    <strong class="issue-audio-action-title">操作 {{ String(actionIndex + 1).padStart(2, '0') }}</strong>
+                    <button type="button" class="quiet danger issue-audio-action-remove" :disabled="uploading" :aria-label="`移除操作模块 ${action.label || actionIndex + 1}`" @click="removeIssueAudioAction(track, actionIndex)">移除</button>
+                    <div class="issue-audio-action-settings">
+                      <label>操作类型<select :value="action.kind" :disabled="uploading" @change="setIssueAudioActionKind(action, $event)"><option value="page">小程序页面</option><option value="web">网站</option><option value="share">分享给朋友</option></select></label>
+                      <label v-if="action.kind === 'page'">小程序页面路径<input list="issue-module-page-presets" :value="action.path || ''" maxlength="512" placeholder="/pages/story-detail/index?id=story" :disabled="uploading" @input="setIssueAudioActionText(action, 'path', $event)" /></label>
+                      <label v-else-if="action.kind === 'web'">网站链接（HTTPS）<input type="url" :value="action.url || ''" maxlength="2048" placeholder="https://example.com/article" :disabled="uploading" @input="setIssueAudioActionText(action, 'url', $event)" /></label>
+                      <p v-else class="issue-audio-action-hint">点击后打开微信分享面板，无需填写跳转地址。</p>
+                    </div>
+                    <div class="issue-audio-action-label"><JournalRichTextField :model-value="action.label" :rich-text="action.labelRichText || ''" label="按钮文字" :disabled="uploading" @update:model-value="setIssueAudioActionLabel(action, $event)" @update:rich-text="setIssueAudioActionLabelRichText(action, $event)" /></div>
+                  </div>
+                  <button v-if="(track.actions || []).length < maxIssueAudioActions" type="button" class="quiet issue-audio-action-add" :disabled="uploading" @click="addIssueAudioAction(track)">＋ 添加操作模块</button>
+                  <p v-else class="field-help">已添加 {{ maxIssueAudioActions }} 个操作，达到数量上限。</p>
+                </div>
+              </details>
+            </article>
+            <button v-if="issueAudioTracks(module).length < maxIssueAudioTracks" type="button" class="secondary" :disabled="uploading" @click="addIssueAudioTrack(module)">＋ 添加微声音</button>
+            <p v-else class="field-help">已达到 20 段上限。</p>
+          </section>
+          </JournalModuleEditor>
+        </div>
+        <section v-if="activeContentSection === 'journal-archive'" class="panel journal-past-panel">
+          <div class="section-heading"><div><p class="eyebrow">PAST ISSUES</p><h3>往期与归档期次</h3></div><small>由期刊状态自动生成，不能手工新增</small></div>
+          <p class="field-help">这里只读展示当前期之外的线上与归档期次；「策展档案」栏目的入口文案在上方编辑。旧期正文仍按各自发布版本保留。</p>
+          <div class="journal-past-list">
+            <article v-for="item in journalPastIssues" :key="item.id">
+              <div class="journal-past-copy"><small><RichTextView inline :text="item.publishedMonth || item.month" :rich-text="item.publishedMonthRichText || item.monthRichText" /> · {{ item.code }}</small><strong><RichTextView inline :text="item.publishedTheme || item.theme" :rich-text="item.publishedThemeRichText || item.themeRichText" /></strong><span>{{ journalIssueStatusLabel(item.status) }} · v{{ item.publishedVersion }}</span></div>
+              <div class="journal-past-actions">
+                <button type="button" class="quiet" @click="editIssue(item)">载入此期</button>
                 <button v-if="item.status === 'published'" type="button" class="quiet" :disabled="issueActionBusy" :aria-label="`归档期刊 ${item.code}`" @click="openIssueLifecycleAction(item, 'archive')">归档</button>
                 <button v-if="item.status === 'archived'" type="button" class="quiet" :disabled="issueActionBusy" :aria-label="`恢复期刊 ${item.code} 为草稿`" @click="openIssueLifecycleAction(item, 'restore')">恢复草稿</button>
                 <button type="button" class="quiet danger" :disabled="issueActionBusy" :aria-label="`删除期刊 ${item.code}`" @click="openIssueLifecycleAction(item, 'delete')">删除</button>
               </div>
-            </div>
-            <p v-if="!issues.length" class="muted">还没有期刊。先新建一份草稿。</p>
-            <details class="issue-live-home"><summary>当前线上首页 <span>v{{ home?.publishedVersion || 0 }}</span></summary>
-              <div v-if="home?.issue" class="issue-live-home-body"><strong><RichTextView inline :text="home.issue.label" :rich-text="home.issue.labelRichText" /> · <RichTextView inline :text="home.issue.theme" :rich-text="home.issue.themeRichText" /></strong><small><RichTextView inline :text="home.issue.month" :rich-text="home.issue.monthRichText" /> · {{ home.issue.code }}</small>
-                <ol><li v-for="(module, index) in (home.modules || []).filter((item) => item.enabled)" :key="module.id"><span>{{ String(index + 1).padStart(2, '0') }}</span><div><strong>{{ issueModuleLabel(module) }}</strong><small><RichTextView inline :text="issueModuleSummary(module)" :rich-text="issueModuleSummaryRichText(module)" :fallback="'无摘要'" /></small></div></li></ol>
-              </div><p v-else class="muted">当前没有已发布期刊。</p>
-            </details>
-          </aside>
-          <div class="journal-list-main">
-            <form v-if="!editingIssueId" class="panel issue-editor-form journal-create-form" novalidate @submit.prevent="saveIssue">
-              <div class="section-heading"><div><p class="eyebrow">NEW ISSUE</p><h3>新建期刊草稿</h3></div><small>只在后台保存，不会立即上线</small></div>
-              <div class="journal-meta-grid">
-                <div class="journal-meta-column">
-                  <label class="journal-issue-field" data-issue-field="code" :class="{ 'is-invalid': issueFieldErrors.code }">期刊编号<input v-model="issueForm.code" required minlength="2" maxlength="64" placeholder="例如：issue-03" :aria-invalid="Boolean(issueFieldErrors.code)" @input="clearIssueFieldError('code')" /><small v-if="issueFieldErrors.code" class="field-inline-error" role="alert">{{ issueFieldErrors.code }}</small></label>
-                  <div class="journal-issue-field" data-issue-field="month" :class="{ 'is-invalid': issueFieldErrors.month }"><JournalRichTextField :model-value="issueForm.month" :rich-text="issueForm.monthRichText" label="刊期月份" :invalid="Boolean(issueFieldErrors.month)" :error="issueFieldErrors.month || ''" @update:model-value="setIssueBaseField('month', $event)" @update:rich-text="setIssueBaseRichText('month', $event)" /></div>
-                  <label class="journal-issue-field" data-issue-field="edition" :class="{ 'is-invalid': issueFieldErrors.edition }">英文刊期标识<input v-model="journalIssueEdition" maxlength="40" placeholder="A CURATED EDITION" :aria-invalid="Boolean(issueFieldErrors.edition)" aria-describedby="issue-edition-help-create" @input="clearIssueFieldError('edition')" /><small v-if="issueFieldErrors.edition" class="field-inline-error" role="alert">{{ issueFieldErrors.edition }}</small><small id="issue-edition-help-create" class="field-help">显示在刊期月份右侧；留空后隐藏；保存草稿并确认发布后生效。</small></label>
-                </div>
-                <div class="journal-meta-column">
-                  <div class="journal-issue-field" data-issue-field="label" :class="{ 'is-invalid': issueFieldErrors.label }"><JournalRichTextField :model-value="issueForm.label" :rich-text="issueForm.labelRichText" label="期刊标签" :invalid="Boolean(issueFieldErrors.label)" :error="issueFieldErrors.label || ''" @update:model-value="setIssueBaseField('label', $event)" @update:rich-text="setIssueBaseRichText('label', $event)" /></div>
-                </div>
-              </div>
-              <div class="form-grid issue-create-basics"><div class="journal-issue-field" data-issue-field="theme" :class="{ 'is-invalid': issueFieldErrors.theme }"><JournalRichTextField :model-value="issueForm.theme" :rich-text="issueForm.themeRichText" label="本期主题" :invalid="Boolean(issueFieldErrors.theme)" :error="issueFieldErrors.theme || ''" @update:model-value="setIssueBaseField('theme', $event)" @update:rich-text="setIssueBaseRichText('theme', $event)" /></div><div class="journal-issue-field" data-issue-field="question" :class="{ 'is-invalid': issueFieldErrors.question }"><JournalRichTextField :model-value="issueForm.question" :rich-text="issueForm.questionRichText" label="本期问题" :invalid="Boolean(issueFieldErrors.question)" :error="issueFieldErrors.question || ''" @update:model-value="setIssueBaseField('question', $event)" @update:rich-text="setIssueBaseRichText('question', $event)" /></div></div>
-              <p class="field-help">创建后进入「首页策展」继续补充封面、人物、声音与讨论。这里填写的主题与问题会成为封面标题和「本期问题」栏目的初始值；这些模块共用同一份草稿。</p>
-              <div class="form-actions"><button type="submit" :disabled="uploading">{{ uploading ? '创建中…' : '创建草稿并继续' }}</button><button type="button" class="quiet" @click="startNewIssue">清空</button></div>
-            </form>
-            <template v-else>
-              <section class="panel journal-overview">
-                <div class="section-heading"><div><p class="eyebrow">CURRENT ISSUE</p><h3><RichTextView inline :text="issueForm.label" :rich-text="issueForm.labelRichText" /> · <RichTextView inline :text="issueForm.month" :rich-text="issueForm.monthRichText" /></h3></div><span class="journal-status-pill" :class="'is-' + issueForm.status">{{ journalIssueStatusLabel(issueForm.status) }}</span></div>
-                <div class="journal-overview-meta">
-                  <div><small>期刊编号</small><strong>{{ issueForm.code }}</strong></div>
-                  <div><small>本期主题</small><strong><RichTextView inline :text="journalCoverTitle" :rich-text="journalCoverTitleRichText" fallback="尚未填写封面标题" /></strong></div>
-                  <div><small>本期问题</small><strong><RichTextView inline :text="journalQuestionTitle" :rich-text="journalQuestionTitleRichText" fallback="尚未填写问题栏目" /></strong></div>
-                  <div><small>线上版本</small><strong>v{{ journalCurrentIssue?.publishedVersion || 0 }}</strong></div>
-                  <div><small>草稿版本</small><strong>v{{ editingIssueEditVersion || 1 }}</strong></div>
-                  <div><small>最近更新</small><strong>{{ displayDate(journalCurrentIssue?.updatedAt) }}</strong></div>
-                </div>
-                <div class="journal-overview-actions">
-                  <button type="button" @click="goToJournalSection('journal-home')">首页策展</button>
-                  <button type="button" class="quiet" @click="goToJournalSection('journal-story')">人物故事</button>
-                  <button type="button" class="quiet" @click="goToJournalSection('journal-audio')">微声音</button>
-                  <button type="button" class="quiet" @click="goToJournalSection('journal-discussion')">本期讨论</button>
-                  <button type="button" class="quiet" @click="goToJournalSection('journal-archive')">往期策展</button>
-                </div>
-                <div class="journal-overview-release">
-                  <button type="button" class="quiet" :disabled="uploading || issueConflict || !issueDraftDirty" @click="saveIssue">{{ uploading ? '保存中…' : '保存整份草稿' }}</button>
-                  <button type="button" :disabled="uploading || issueConflict || issueDraftDirty" @click="publishIssue">确认发布整期</button>
-                  <button type="button" class="quiet" :disabled="!editingIssueId" @click="loadIssueHistory">查看发布历史</button>
-                  <small>发布后本期所有模块一起上线，并自动归档上一期线上期刊。有未保存修改时需先保存草稿。</small>
-                </div>
-              </section>
-              <p v-if="issueSaveMessage" class="status-message" role="status">{{ issueSaveMessage }}</p><PublicationStatus v-if="activeContentSection === 'journal-list'" :saved-at="issueSavedAt" :published-version="journalCurrentIssue?.publishedVersion" :can-view="Boolean(journalCurrentIssue?.publishedVersion)" @view="publishedPreview = 'issue'" />
-              <p v-if="issueConflict" class="error" role="alert">{{ issueConflictResolved || '云端草稿已变化，请先载入最新版本核对后再保存。' }} <button type="button" class="quiet" :disabled="uploading" @click="rebaseIssueEdits">载入最新版本</button></p>
-              <ol v-if="issueHistory.length" class="issue-history"><li v-for="item in issueHistory" :key="item.version"><details><summary>v{{ item.version }} · {{ displayDate(item.publishedAt) }} · {{ item.publishedBy || '系统' }}</summary><pre>{{ JSON.stringify(item.snapshot, null, 2) }}</pre></details></li></ol>
-            </template>
+            </article>
+            <p v-if="!journalPastIssues.length" class="muted">还没有其他往期或归档期次。</p>
           </div>
-        </div>
-      </section>
-      <section v-if="activeSection === 'content' && ['journal-home', 'journal-story', 'journal-audio', 'journal-discussion', 'journal-archive'].includes(activeContentSection)" id="journal-module-workspace" class="content-area">
-        <EditorPageSwitch v-if="editingIssueId && journalPageOptions.length" id="journal-page-switch" v-model="journalPageView" :options="journalPageOptions" panel-id="journal-page-panel" />
-        <div id="journal-page-panel" class="journal-preview-layout" :class="{ 'has-preview': showJournalPreview }" :role="journalPageOptions.length ? 'tabpanel' : undefined" :aria-labelledby="journalPageOptions.length ? `journal-page-switch-${journalPageView}` : undefined">
-          <aside v-if="showJournalPreview" class="journal-preview-rail" aria-label="小程序预览">
-            <template v-if="activeContentSection === 'journal-audio'">
-              <AudioPagePreview
-                :view="audioPreviewView"
-                :active-key="activeAudioKey"
-                :track-id="audioPreviewTrack?.id || ''"
-                :tracks="audioPreviewTracks"
-                :title="String(journalAudioModule?.title || '')"
-                :title-rich-text="String(journalAudioModule?.titleRichText || '')"
-                :subtitle="String(journalAudioModule?.subtitle || '')"
-                :subtitle-rich-text="String(journalAudioModule?.subtitleRichText || '')"
-                :issue-code="String(issueForm.code || '')"
-                :media-urls="audioPreviewMediaUrls"
-                @pick="pickAudioKey"
-                @open-detail="openAudioTrackDetail"
-              />
-            </template>
-            <template v-else-if="activeContentSection === 'journal-story' && storyEditorTab === 'detail'">
-              <StoryDetailPreview
-                :active-key="activeStoryDetailKey"
-                :issue-code="String(issueForm.code || '')"
-                :title="journalCoverTitle"
-                :title-rich-text="journalCoverTitleRichText"
-                :intro="storyDetailIntro"
-                :intro-rich-text="storyDetailIntroRichText"
-                :image-url="storyDetailImageUrl"
-                :alt-text="String(storyDetailModule?.altText || '')"
-                :caption-left="String(storyDetailModule?.detailCaptionLeft || storyDetailModule?.captionLeft || '')"
-                :caption-left-rich-text="String(storyDetailModule?.detailCaptionLeftRichText || storyDetailModule?.captionLeftRichText || '')"
-                :caption-right="String(storyDetailModule?.detailCaptionRight || '人物纪实')"
-                :caption-right-rich-text="String(storyDetailModule?.detailCaptionRightRichText || '')"
-                :source="String(storyDetailModule?.detailSource || '')"
-                :source-rich-text="String(storyDetailModule?.detailSourceRichText || '')"
-                :paragraph1="String(storyDetailModule?.detailParagraph1 || '')"
-                :paragraph1-rich-text="String(storyDetailModule?.detailParagraph1RichText || '')"
-                :paragraph2="String(storyDetailModule?.detailParagraph2 || '')"
-                :paragraph2-rich-text="String(storyDetailModule?.detailParagraph2RichText || '')"
-                :quote="String(storyDetailModule?.detailQuote || '')"
-                :quote-rich-text="String(storyDetailModule?.detailQuoteRichText || '')"
-                :official-article-url="String(storyDetailModule?.officialArticleUrl || '')"
-                @pick="pickStoryDetailKey"
-                @pick-from-home="editStoryHeadlineFromHome"
-              />
-            </template>
-            <template v-else>
-              <JournalHomePreview
-                :modules="issueForm.draftContent.sections"
-                :image-urls="issueModulePreviewUrls"
-                :background-image-url="homeBackgroundPreviewUrl"
-                :active-key="selectedIssueModuleId"
-                :issue-number="journalPreviewIssueNumber"
-                :issue-number-rich-text="journalPreviewIssueNumberRichText"
-                :issue-edition="journalPreviewIssueEdition"
-                :issue-edition-rich-text="journalPreviewIssueEditionRichText"
-                :issue-edition-suffix="journalPreviewIssueEditionSuffix"
-                :question-fallback="issueForm.question"
-                :question-fallback-rich-text="issueForm.questionRichText"
-                :theme-fallback="issueForm.theme"
-                :theme-fallback-rich-text="issueForm.themeRichText"
-                @pick="focusIssueModule"
-              />
-            </template>
-          </aside>
-          <form class="panel issue-editor-form journal-module-form" novalidate @submit.prevent="saveIssue" @focusin="focusModuleFromEditor">
-          <div class="journal-context">
-            <div class="journal-context-copy">
-              <p class="eyebrow">CURRENT ISSUE</p>
-              <strong><RichTextView inline :text="issueForm.label" :rich-text="issueForm.labelRichText" fallback="未选择期刊" /><span v-if="issueForm.month || issueForm.monthRichText" class="journal-context-month"><RichTextView inline :text="issueForm.month" :rich-text="issueForm.monthRichText" /></span></strong>
-              <div class="journal-context-meta">
-                <span class="journal-status-pill" :class="'is-' + issueForm.status">{{ journalIssueStatusLabel(issueForm.status) }}</span>
-                <small>{{ issueForm.code || '未设置期号' }}</small>
-                <small>·</small>
-                <small>草稿 v{{ editingIssueEditVersion || 1 }}</small>
-              </div>
-            </div>
-            <label class="journal-context-select">切换期刊<select :value="editingIssueId" @change="selectJournalIssue"><option value="" disabled>请选择期刊</option><option v-for="item in issues" :key="item.id" :value="item.id">{{ item.label }} · {{ item.month }} · {{ journalIssueStatusLabel(item.status) }}</option></select></label>
-            <button type="button" class="quiet journal-section-back" @click="goToJournalSection('journal-list')">返回期刊列表</button>
-          </div>
-          <div v-if="!editingIssueId" class="journal-empty-state"><strong>还没有选择期刊</strong><p>从上方选择一份期刊，或先到「期刊列表」新建草稿，再回来编辑这个模块。</p><button type="button" @click="goToJournalSection('journal-list')">去期刊列表</button></div>
-          <template v-else>
-            <section v-if="activeContentSection === 'journal-home'" class="journal-meta-panel">
-              <div class="section-heading"><div><p class="eyebrow">ISSUE META</p><h3>刊期信息</h3></div><small>首页顶部显示</small></div>
-              <label>首页顶部介绍<input v-model="journalHomeIntroduction" maxlength="120" aria-describedby="home-introduction-help" /></label>
-              <p id="home-introduction-help" class="field-help">显示在首页品牌栏下方，最多 120 字。留空则隐藏；保存整份草稿并确认发布后生效。</p>
-              <div class="journal-meta-grid">
-                <div class="journal-meta-column">
-                  <label class="journal-issue-field" data-issue-field="code" :class="{ 'is-invalid': issueFieldErrors.code }">期刊编号<input v-model="issueForm.code" required minlength="2" maxlength="64" :aria-invalid="Boolean(issueFieldErrors.code)" @input="clearIssueFieldError('code')" /><small v-if="issueFieldErrors.code" class="field-inline-error" role="alert">{{ issueFieldErrors.code }}</small></label>
-                  <div class="journal-issue-field" data-issue-field="month" :class="{ 'is-invalid': issueFieldErrors.month }"><JournalRichTextField :model-value="issueForm.month" :rich-text="issueForm.monthRichText" label="刊期月份" :invalid="Boolean(issueFieldErrors.month)" :error="issueFieldErrors.month || ''" @update:model-value="setIssueBaseField('month', $event)" @update:rich-text="setIssueBaseRichText('month', $event)" /></div>
-                  <label class="journal-issue-field" data-issue-field="edition" :class="{ 'is-invalid': issueFieldErrors.edition }">英文刊期标识<input v-model="journalIssueEdition" maxlength="40" placeholder="A CURATED EDITION" :aria-invalid="Boolean(issueFieldErrors.edition)" aria-describedby="issue-edition-help-edit" @input="clearIssueFieldError('edition')" /><small v-if="issueFieldErrors.edition" class="field-inline-error" role="alert">{{ issueFieldErrors.edition }}</small><small id="issue-edition-help-edit" class="field-help">显示在刊期月份右侧；留空后隐藏；保存草稿并确认发布后生效。</small></label>
-                </div>
-                <div class="journal-meta-column">
-                  <div class="journal-issue-field" data-issue-field="label" :class="{ 'is-invalid': issueFieldErrors.label }"><JournalRichTextField :model-value="issueForm.label" :rich-text="issueForm.labelRichText" label="期刊标签" :invalid="Boolean(issueFieldErrors.label)" :error="issueFieldErrors.label || ''" @update:model-value="setIssueBaseField('label', $event)" @update:rich-text="setIssueBaseRichText('label', $event)" /></div>
-                </div>
-              </div>
-              <div class="journal-derived-grid">
-                <div><small>本期主题 · 取自封面标题</small><strong><RichTextView inline :text="journalCoverTitle" :rich-text="journalCoverTitleRichText" fallback="尚未填写" /></strong><button type="button" class="quiet" :disabled="!journalCoverModule" @click="selectJournalModule(journalCoverModule)">去修改封面</button></div>
-                <div><small>本期问题 · 取自主页问题栏目</small><strong><RichTextView inline :text="journalQuestionTitle" :rich-text="journalQuestionTitleRichText" fallback="尚未填写" /></strong><button type="button" class="quiet" :disabled="!journalQuestionModule" @click="selectJournalModule(journalQuestionModule)">去修改问题</button></div>
-              </div>
-            </section>
-            <section v-if="activeContentSection === 'journal-home'" class="journal-background-panel" aria-labelledby="home-background-title">
-              <div class="journal-background-thumb" :class="{ 'is-loading': homeBackgroundPreviewLoading }">
-                <img v-if="homeBackgroundPreviewUrl" :src="homeBackgroundPreviewUrl" alt="首页底图预览" />
-                <span v-else-if="homeBackgroundPreviewLoading">正在载入…</span>
-                <svg v-else class="journal-background-mark" viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="7" width="32" height="34" rx="3"/><circle cx="18" cy="17" r="3"/><path d="m11 34 9-10 6 6 4-4 7 8"/></svg>
-              </div>
-              <div class="journal-background-copy">
-                <p class="eyebrow">HOME BACKGROUND</p>
-                <h3 id="home-background-title">首页底图</h3>
-              </div>
-              <div class="journal-background-actions">
-                <button type="button" :disabled="uploading || issueConflict || homeBackgroundPreviewLoading" @click="openHomeBackgroundPicker">{{ issueForm.homeBackgroundObjectKey ? '替换底图' : '上传底图' }}</button>
-                <button v-if="issueForm.homeBackgroundObjectKey" type="button" class="quiet" :disabled="uploading || issueConflict" @click="removeHomeBackground">移除</button>
-              </div>
-              <p v-if="homeBackgroundError" class="error" role="alert">{{ homeBackgroundError }}</p>
-              <input ref="homeBackgroundFileInput" class="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" @change="selectHomeBackgroundFile" />
-            </section>
-            <div v-if="activeContentSection === 'journal-story'" class="story-editor-guidance">
-              <p class="field-help">{{ storyEditorTab === 'home' ? '首页那张人物纪实卡片：图片、引言与图上两行说明。' : '点进卡片后的独立页面：图片说明、文章来源、正文两段、结尾引言与公众号链接保存后一起生效。' }}</p>
-            </div>
-            <div v-if="activeContentSection !== 'journal-discussion' && (activeContentSection !== 'journal-story' || storyEditorTab === 'home')" class="journal-module-toolbar-wrap">
-              <div class="issue-module-toolbar"><h3>{{ journalModuleWorkspaceTitle }}</h3><select v-if="journalAddableModuleTypes.length" aria-label="新增栏目类型" @change="(event) => { const target = event.target as HTMLSelectElement; if (target.value) { addIssueModule(target.value as ManagedIssueModule['type']); target.value = ''; } }"><option value="">＋ 新增栏目</option><option v-for="type in journalAddableModuleTypes" :key="type" :value="type">{{ issueModuleTypeLabel(type) }}</option></select></div>
-              <p class="field-help">选择一个栏目进行编辑；启用、排序与删除只改这份草稿。保存会写入整期，发布也会整期一起生效。</p>
-              <TransitionGroup name="editorial-order" tag="nav" class="issue-module-picker" aria-label="选择要编辑的栏目"><button v-for="(module, index) in issueForm.draftContent.sections" v-show="isIssueModuleVisibleInJournalSection(module)" :key="module.id" type="button" :class="{ active: selectedIssueModuleId === module.id }" :aria-pressed="selectedIssueModuleId === module.id" @click="selectedIssueModuleId = module.id"><small>{{ String(index + 1).padStart(2, '0') }}</small><span>{{ issueModuleLabel(module) }}</span><em :class="{ 'is-hidden': !module.enabled }">{{ module.enabled ? '显示' : '隐藏' }}</em></button></TransitionGroup>
-              <p v-if="!issueForm.draftContent.sections.some(isIssueModuleVisibleInJournalSection)" class="field-help">这个模块还没有栏目。到「首页策展」新增对应栏目后再回来编辑。</p>
-            </div>
-            <details v-if="activeContentSection === 'journal-discussion'" class="issue-module-details discussion-editor-details" open>
-              <summary>本期讨论页文案与示例对话</summary>
-              <p class="field-help">示例经历与编辑追问只用于排版演示。用户主动保存的正文会进入审核队列并加密存储；本编辑器只维护固定文案与示例，不会自动发布用户内容。</p>
-              <div class="discussion-save-bar">
-                <div>
-                  <strong>独立保存与发布</strong>
-                  <p class="field-help">这里只更新本期讨论页，不需要重发整期期刊。发布后小程序会读取新版讨论内容；读者分享的发布与精华在「一起谈谈内容」中处理，会员发布权限在「一起谈谈权限」中单独管理。</p>
-                  <p v-if="discussionPageLoading" class="muted" role="status">正在读取本期讨论的独立草稿…</p>
-                  <p v-else-if="discussionPagePublishedVersion" class="field-help">线上：第 {{ discussionPagePublishedVersion }} 版<span v-if="discussionPagePublishedAt"> · {{ displayDate(discussionPagePublishedAt) }}</span></p>
-                  <p v-else class="field-help">线上尚未单独发布；小程序当前仍显示整期发布时的讨论内容。</p>
-                  <p v-if="discussionPageMessage" class="status-message" role="status">{{ discussionPageMessage }}</p>
-                  <p v-if="discussionPageError" class="error" role="alert">{{ discussionPageError }}</p>
-                </div>
-                <div class="form-actions">
-                  <button type="button" class="quiet" :disabled="discussionPageLoading || discussionPageSaving || discussionPagePublishing" @click="saveDiscussionPage(false)">{{ discussionPageSaving ? '保存中…' : '保存讨论草稿' }}</button>
-                  <button type="button" :disabled="discussionPageLoading || discussionPageSaving || discussionPagePublishing" @click="saveDiscussionPage(true)">{{ discussionPagePublishing ? '发布中…' : '发布本期讨论' }}</button>
-                </div>
-              </div>
-              <div class="discussion-copy-grid">
-                <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.number" :rich-text="discussionCopyRichText('number')" label="栏目序号" @update:rich-text="setDiscussionCopyRichText('number', $event)" /></div>
-                <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.kicker" :rich-text="discussionCopyRichText('kicker')" label="栏目眉题" @update:rich-text="setDiscussionCopyRichText('kicker', $event)" /></div>
-                <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.issueLine" :rich-text="discussionCopyRichText('issueLine')" label="期刊提示" @update:rich-text="setDiscussionCopyRichText('issueLine', $event)" /></div>
-                <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.title" :rich-text="discussionCopyRichText('title')" label="主标题" @update:rich-text="setDiscussionCopyRichText('title', $event)" /></div>
-                <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.intro" :rich-text="discussionCopyRichText('intro')" label="开场提问" @update:rich-text="setDiscussionCopyRichText('intro', $event)" /></div>
-                <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.paragraph1" :rich-text="discussionCopyRichText('paragraph1')" label="第一段" @update:rich-text="setDiscussionCopyRichText('paragraph1', $event)" /></div>
-                <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.paragraph2" :rich-text="discussionCopyRichText('paragraph2')" label="第二段" @update:rich-text="setDiscussionCopyRichText('paragraph2', $event)" /></div>
-                <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.paragraph3" :rich-text="discussionCopyRichText('paragraph3')" label="第三段" @update:rich-text="setDiscussionCopyRichText('paragraph3', $event)" /></div>
-                <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.writeAction" :rich-text="discussionCopyRichText('writeAction')" label="写入按钮" @update:rich-text="setDiscussionCopyRichText('writeAction', $event)" /></div>
-                <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.voicesTitle" :rich-text="discussionCopyRichText('voicesTitle')" label="讨论区标题" @update:rich-text="setDiscussionCopyRichText('voicesTitle', $event)" /></div>
-                <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.exampleBadge" :rich-text="discussionCopyRichText('exampleBadge')" label="示例标记" @update:rich-text="setDiscussionCopyRichText('exampleBadge', $event)" /></div>
-                <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.exampleNotice" :rich-text="discussionCopyRichText('exampleNotice')" label="示例说明" @update:rich-text="setDiscussionCopyRichText('exampleNotice', $event)" /></div>
-                <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.selfEyebrow" :rich-text="discussionCopyRichText('selfEyebrow')" label="私密观察眉题" @update:rich-text="setDiscussionCopyRichText('selfEyebrow', $event)" /></div>
-                <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.selfTitle" :rich-text="discussionCopyRichText('selfTitle')" label="私密观察标题" @update:rich-text="setDiscussionCopyRichText('selfTitle', $event)" /></div>
-                <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.selfBody" :rich-text="discussionCopyRichText('selfBody')" label="私密观察说明" @update:rich-text="setDiscussionCopyRichText('selfBody', $event)" /></div>
-                <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.selfAction" :rich-text="discussionCopyRichText('selfAction')" label="私密观察按钮" @update:rich-text="setDiscussionCopyRichText('selfAction', $event)" /></div>
-                <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.composeTitle" :rich-text="discussionCopyRichText('composeTitle')" label="写作页标题" @update:rich-text="setDiscussionCopyRichText('composeTitle', $event)" /></div>
-                <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.composeHeading" :rich-text="discussionCopyRichText('composeHeading')" label="写作页主标题" @update:rich-text="setDiscussionCopyRichText('composeHeading', $event)" /></div>
-                <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.composeFieldLabel" :rich-text="discussionCopyRichText('composeFieldLabel')" label="写作字段名称" @update:rich-text="setDiscussionCopyRichText('composeFieldLabel', $event)" /></div>
-                <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.composePlaceholder" :rich-text="discussionCopyRichText('composePlaceholder')" label="输入提示" @update:rich-text="setDiscussionCopyRichText('composePlaceholder', $event)" /></div>
-                <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.composePreviewAction" :rich-text="discussionCopyRichText('composePreviewAction')" label="写作页主按钮文字" @update:rich-text="setDiscussionCopyRichText('composePreviewAction', $event)" /></div>
-                <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.composeSaveAction" :rich-text="discussionCopyRichText('composeSaveAction')" label="预览页确认提交按钮文字" @update:rich-text="setDiscussionCopyRichText('composeSaveAction', $event)" /></div>
-                <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.composeDiscardAction" :rich-text="discussionCopyRichText('composeDiscardAction')" label="放弃操作文字" @update:rich-text="setDiscussionCopyRichText('composeDiscardAction', $event)" /></div>
-              </div>
-              <section class="discussion-detail-copy">
-                <div class="discussion-detail-copy-heading">
-                  <div><p class="eyebrow">THREAD DETAIL</p><h4>一段对话详情页</h4></div>
-                  <small>小程序 pages/discussion-thread</small>
-                </div>
-                <p class="field-help">配置首页进入“查看这段对话”后的导航、标题、来源标签、互动按钮、说明和页尾文字。回应来源文案中可使用 {author} 占位符；未填写时会自动使用小程序内置默认文案。</p>
-                <div class="discussion-copy-grid">
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailNavTitle" :rich-text="discussionCopyRichText('detailNavTitle')" label="顶部导航标题" @update:rich-text="setDiscussionCopyRichText('detailNavTitle', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailKicker" :rich-text="discussionCopyRichText('detailKicker')" label="详情页眉题" @update:rich-text="setDiscussionCopyRichText('detailKicker', $event)" /></div>
-                  <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailTitle" :rich-text="discussionCopyRichText('detailTitle')" label="详情页主标题" @update:rich-text="setDiscussionCopyRichText('detailTitle', $event)" /></div>
-                  <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailNote" :rich-text="discussionCopyRichText('detailNote')" label="标题下提示" @update:rich-text="setDiscussionCopyRichText('detailNote', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.exampleLabel" :rich-text="discussionCopyRichText('exampleLabel')" label="示例来源标签" @update:rich-text="setDiscussionCopyRichText('exampleLabel', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.communityLabel" :rich-text="discussionCopyRichText('communityLabel')" label="读者分享标签" @update:rich-text="setDiscussionCopyRichText('communityLabel', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.featuredLabel" :rich-text="discussionCopyRichText('featuredLabel')" label="精华标签" @update:rich-text="setDiscussionCopyRichText('featuredLabel', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.localLabel" :rich-text="discussionCopyRichText('localLabel')" label="本机发言标签" @update:rich-text="setDiscussionCopyRichText('localLabel', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.repliesTitle" :rich-text="discussionCopyRichText('repliesTitle')" label="回应区标题" @update:rich-text="setDiscussionCopyRichText('repliesTitle', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.replyAction" :rich-text="discussionCopyRichText('replyAction')" label="回应按钮前缀" @update:rich-text="setDiscussionCopyRichText('replyAction', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.reportAction" :rich-text="discussionCopyRichText('reportAction')" label="举报按钮文字" @update:rich-text="setDiscussionCopyRichText('reportAction', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.reportedAction" :rich-text="discussionCopyRichText('reportedAction')" label="已举报文字" @update:rich-text="setDiscussionCopyRichText('reportedAction', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.replyContextExample" :rich-text="discussionCopyRichText('replyContextExample')" label="示例回应来源（用 {author}）" @update:rich-text="setDiscussionCopyRichText('replyContextExample', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.replyContextCommunity" :rich-text="discussionCopyRichText('replyContextCommunity')" label="读者回应来源（用 {author}）" @update:rich-text="setDiscussionCopyRichText('replyContextCommunity', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.footerPrimary" :rich-text="discussionCopyRichText('footerPrimary')" label="页尾主按钮" @update:rich-text="setDiscussionCopyRichText('footerPrimary', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.footerSecondary" :rich-text="discussionCopyRichText('footerSecondary')" label="页尾次按钮" @update:rich-text="setDiscussionCopyRichText('footerSecondary', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailMoreTitle" :rich-text="discussionCopyRichText('detailMoreTitle')" label="更多说明弹窗标题" @update:rich-text="setDiscussionCopyRichText('detailMoreTitle', $event)" /></div>
-                  <div class="discussion-field-wide"><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailMoreBody" :rich-text="discussionCopyRichText('detailMoreBody')" label="更多说明弹窗正文" @update:rich-text="setDiscussionCopyRichText('detailMoreBody', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailLoading" :rich-text="discussionCopyRichText('detailLoading')" label="加载中文案" @update:rich-text="setDiscussionCopyRichText('detailLoading', $event)" /></div>
-                  <div><JournalRichTextField v-model="issueForm.draftContent.discussion.copy.detailRetry" :rich-text="discussionCopyRichText('detailRetry')" label="重新读取文字" @update:rich-text="setDiscussionCopyRichText('detailRetry', $event)" /></div>
-                </div>
-              </section>
-              <div class="discussion-thread-toolbar"><h4>读者经历与回应</h4><button type="button" class="quiet" :disabled="issueForm.draftContent.discussion.threads.length >= 20" @click="addDiscussionThread">＋ 添加示例经历</button></div>
-              <article v-for="(thread, threadIndex) in issueForm.draftContent.discussion.threads" :key="thread.id" class="discussion-thread-editor">
-                <header><strong>{{ String(threadIndex + 1).padStart(2, '0') }} · 示例经历</strong><button type="button" class="quiet" :disabled="threadIndex === 0" aria-label="上移示例经历" @click="moveDiscussionThread(threadIndex, -1)">↑</button><button type="button" class="quiet" :disabled="threadIndex === issueForm.draftContent.discussion.threads.length - 1" aria-label="下移示例经历" @click="moveDiscussionThread(threadIndex, 1)">↓</button><button type="button" class="quiet danger" @click="removeDiscussionThread(threadIndex)">删除经历</button></header>
-                <label>示例称呼<input v-model="thread.author" required maxlength="40" /></label>
-                <div><JournalRichTextField v-model="thread.body" v-model:rich-text="thread.bodyRichText" label="经历正文" /></div>
-                <div class="discussion-thread-toolbar"><strong>编辑回应</strong><button type="button" class="quiet" :disabled="thread.replies.length >= 20" @click="addDiscussionReply(threadIndex)">＋ 添加回应</button></div>
-                <div v-for="(reply, replyIndex) in thread.replies" :key="reply.id" class="discussion-reply-editor">
-                  <div class="discussion-reply-toolbar"><label>回应署名<input v-model="reply.author" required maxlength="40" /></label><button type="button" class="quiet" :disabled="replyIndex === 0" aria-label="上移回应" @click="moveDiscussionReply(threadIndex, replyIndex, -1)">↑</button><button type="button" class="quiet" :disabled="replyIndex === thread.replies.length - 1" aria-label="下移回应" @click="moveDiscussionReply(threadIndex, replyIndex, 1)">↓</button><button type="button" class="quiet danger" @click="removeDiscussionReply(threadIndex, replyIndex)">删除回应</button></div>
-                  <div><JournalRichTextField v-model="reply.body" v-model:rich-text="reply.bodyRichText" label="回应正文" /></div>
-                </div>
-              </article>
-              <details class="issue-preview-disclosure discussion-live-preview">
-                <summary><span>手机页面预览</span><span>内容随下方草稿修改</span></summary>
-                <div class="discussion-phone-preview">
-                  <header><span>‹</span><strong>本期讨论</strong><span>···</span></header>
-                  <div class="discussion-phone-body">
-                    <small><RichTextView inline :text="discussionCopyText('number')" :rich-text="discussionCopyRichText('number')" />　<RichTextView inline :text="discussionCopyText('kicker')" :rich-text="discussionCopyRichText('kicker')" /></small>
-                    <p class="discussion-phone-issue"><RichTextView inline :text="discussionCopyText('issueLine')" :rich-text="discussionCopyRichText('issueLine')" /></p>
-                    <h3><RichTextView inline :text="discussionCopyText('title')" :rich-text="discussionCopyRichText('title')" /></h3><p><RichTextView inline :text="discussionCopyText('intro')" :rich-text="discussionCopyRichText('intro')" /></p>
-                    <p><RichTextView inline :text="discussionCopyText('paragraph1')" :rich-text="discussionCopyRichText('paragraph1')" /></p><p><RichTextView inline :text="discussionCopyText('paragraph2')" :rich-text="discussionCopyRichText('paragraph2')" /></p><p><RichTextView inline :text="discussionCopyText('paragraph3')" :rich-text="discussionCopyRichText('paragraph3')" /></p>
-                    <div class="discussion-phone-link"><RichTextView inline :text="discussionCopyText('writeAction')" :rich-text="discussionCopyRichText('writeAction')" /> <span>↗</span></div>
-                    <section v-for="thread in issueForm.draftContent.discussion.threads" :key="thread.id"><small>{{ thread.author }}　示例</small><RichTextView :text="thread.body" :rich-text="thread.bodyRichText || ''" /><article v-for="reply in thread.replies" :key="reply.id"><small>{{ reply.author }} · 示例</small><RichTextView :text="reply.body" :rich-text="reply.bodyRichText || ''" /></article></section>
-                    <section><small><RichTextView inline :text="discussionCopyText('selfEyebrow')" :rich-text="discussionCopyRichText('selfEyebrow')" /></small><h3><RichTextView inline :text="discussionCopyText('selfTitle')" :rich-text="discussionCopyRichText('selfTitle')" /></h3><p><RichTextView inline :text="discussionCopyText('selfBody')" :rich-text="discussionCopyRichText('selfBody')" /></p></section>
-                  </div>
-                </div>
-              </details>
-              <details class="issue-preview-disclosure discussion-live-preview">
-                <summary><span>一段对话详情页手机预览</span><span>使用第一条示例经历</span></summary>
-                <div class="discussion-phone-preview discussion-thread-phone-preview">
-                  <header><span>‹</span><strong><RichTextView inline :text="discussionCopyText('detailNavTitle')" :rich-text="discussionCopyRichText('detailNavTitle')" /></strong><span>···</span></header>
-                  <div class="discussion-phone-body">
-                    <small><RichTextView inline :text="discussionCopyText('number')" :rich-text="discussionCopyRichText('number')" />　<RichTextView inline :text="discussionCopyText('detailKicker')" :rich-text="discussionCopyRichText('detailKicker')" /></small>
-                    <h3><RichTextView inline :text="discussionCopyText('detailTitle')" :rich-text="discussionCopyRichText('detailTitle')" /></h3>
-                    <p><RichTextView inline :text="discussionCopyText('intro')" :rich-text="discussionCopyRichText('intro')" /></p>
-                    <p class="discussion-thread-preview-note"><RichTextView inline :text="discussionCopyText('detailNote')" :rich-text="discussionCopyRichText('detailNote')" /></p>
-                    <section v-if="issueForm.draftContent.discussion.threads[0]" class="discussion-thread-preview-origin">
-                      <small><strong>{{ issueForm.draftContent.discussion.threads[0].author }}</strong>　<RichTextView inline :text="discussionCopyText('exampleLabel')" :rich-text="discussionCopyRichText('exampleLabel')" /></small>
-                      <RichTextView :text="issueForm.draftContent.discussion.threads[0].body" :rich-text="issueForm.draftContent.discussion.threads[0].bodyRichText || ''" />
-                      <div class="discussion-thread-preview-actions">
-                        <span><RichTextView inline :text="discussionCopyText('replyAction')" :rich-text="discussionCopyRichText('replyAction')" /> {{ issueForm.draftContent.discussion.threads[0].author }} ↗</span>
-                        <span><RichTextView inline :text="discussionCopyText('reportAction')" :rich-text="discussionCopyRichText('reportAction')" /></span>
-                      </div>
-                    </section>
-                    <section v-if="issueForm.draftContent.discussion.threads[0]" class="discussion-thread-preview-replies">
-                      <h4><RichTextView inline :text="discussionCopyText('repliesTitle')" :rich-text="discussionCopyRichText('repliesTitle')" /></h4>
-                      <article v-for="reply in issueForm.draftContent.discussion.threads[0].replies.slice(0, 2)" :key="reply.id">
-                        <small><strong>{{ reply.author }}</strong>　<RichTextView inline :text="discussionCopyText('exampleLabel')" :rich-text="discussionCopyRichText('exampleLabel')" /></small>
-                        <RichTextView :text="reply.body" :rich-text="reply.bodyRichText || ''" />
-                      </article>
-                    </section>
-                    <div class="discussion-thread-preview-footer"><span><RichTextView inline :text="discussionCopyText('footerPrimary')" :rich-text="discussionCopyRichText('footerPrimary')" /> <small>→</small></span><span><RichTextView inline :text="discussionCopyText('footerSecondary')" :rich-text="discussionCopyRichText('footerSecondary')" /> <small>→</small></span></div>
-                  </div>
-                </div>
-              </details>
-              <details class="issue-preview-disclosure discussion-live-preview">
-                <summary><span>写作页面手机预览</span><span>草稿文案预览，不会发布</span></summary>
-                <div class="discussion-phone-preview discussion-compose-phone-preview">
-                  <header><span>‹</span><strong><RichTextView inline :text="discussionCopyText('composeTitle')" :rich-text="discussionCopyRichText('composeTitle')" /></strong><span>···</span></header>
-                  <div class="discussion-phone-body">
-                    <small><RichTextView inline :text="discussionCopyText('number')" :rich-text="discussionCopyRichText('number')" />　<RichTextView inline :text="discussionCopyText('composeTitle')" :rich-text="discussionCopyRichText('composeTitle')" /></small>
-                    <h3><RichTextView inline :text="discussionCopyText('composeHeading')" :rich-text="discussionCopyRichText('composeHeading')" /></h3>
-                    <p><RichTextView inline :text="discussionCopyText('intro')" :rich-text="discussionCopyRichText('intro')" /></p>
-                    <div class="discussion-compose-preview-label"><RichTextView inline :text="discussionCopyText('composeFieldLabel')" :rich-text="discussionCopyRichText('composeFieldLabel')" /></div>
-                    <div class="discussion-compose-preview-input"><RichTextView inline :text="discussionCopyText('composePlaceholder')" :rich-text="discussionCopyRichText('composePlaceholder')" /></div>
-                    <div class="discussion-compose-preview-count">0 / 2000</div>
-                    <div class="discussion-phone-primary">
-                      <div class="discussion-phone-primary-copy">
-                        <RichTextView inline :text="discussionCopyText('composePreviewAction')" :rich-text="discussionCopyRichText('composePreviewAction')" />
-                        <small>下一步：预览确认后，提交审核</small>
-                      </div>
-                      <span>→</span>
-                    </div>
-                    <div class="discussion-compose-preview-actions"><span>保存草稿并退出</span><span><RichTextView inline :text="discussionCopyText('composeDiscardAction')" :rich-text="discussionCopyRichText('composeDiscardAction')" /></span></div>
-                  </div>
-                </div>
-              </details>
-            </details>
-            <datalist id="issue-module-page-presets"><option value="/pages/home/index">首页</option><option value="/pages/story-detail/index?id=story">人物故事</option><option value="/pages/audio/index">本期微声音</option><option value="/pages/practice/index">实践</option><option value="/pages/about/index">关于</option><option value="/pages/archive/index">往期档案</option><option value="/pages/daily-objects/index">日常之物</option><option value="/pages/shared-practice/index">共同实践</option><option value="/pages/contact-support/index">联系客服</option></datalist>
-                        <section v-if="activeContentSection === 'journal-story' && storyEditorTab === 'detail'" class="story-detail-editor" @focusin="focusStoryDetailField">
-              <div class="section-heading"><div><p class="eyebrow">STORY DETAIL</p><h3>人物故事详情页</h3></div><small>小程序 pages/story-detail</small></div>
-              <template v-if="storyDetailModule">
-                <div class="form-grid">
-                  <div data-story-field="caption-left"><JournalRichTextField :model-value="issueModuleString(storyDetailModule, 'detailCaptionLeft')" :rich-text="issueModuleString(storyDetailModule, 'detailCaptionLeftRichText')" label="详情图片左侧说明" @update:model-value="setIssueModuleString(storyDetailModule, 'detailCaptionLeft', $event)" @update:rich-text="setIssueModuleString(storyDetailModule, 'detailCaptionLeftRichText', $event)" /></div>
-                  <div data-story-field="caption-right"><JournalRichTextField :model-value="issueModuleString(storyDetailModule, 'detailCaptionRight')" :rich-text="issueModuleString(storyDetailModule, 'detailCaptionRightRichText')" label="详情图片右侧说明" @update:model-value="setIssueModuleString(storyDetailModule, 'detailCaptionRight', $event)" @update:rich-text="setIssueModuleString(storyDetailModule, 'detailCaptionRightRichText', $event)" /></div>
-                  <div data-story-field="source"><JournalRichTextField :model-value="issueModuleString(storyDetailModule, 'detailSource')" :rich-text="issueModuleString(storyDetailModule, 'detailSourceRichText')" label="文章来源说明" @update:model-value="setIssueModuleString(storyDetailModule, 'detailSource', $event)" @update:rich-text="setIssueModuleString(storyDetailModule, 'detailSourceRichText', $event)" /></div>
-                  <label data-story-field="article-url">公众号文章链接<input type="url" :value="String(storyDetailModule.officialArticleUrl || '')" maxlength="2048" placeholder="https://mp.weixin.qq.com/s/..." @input="setIssueModuleText(storyDetailModule, 'officialArticleUrl', $event)" /></label>
-                  <div data-story-field="paragraph1"><JournalRichTextField :model-value="issueModuleString(storyDetailModule, 'detailParagraph1')" :rich-text="issueModuleString(storyDetailModule, 'detailParagraph1RichText')" label="故事正文第一段" @update:model-value="setIssueModuleString(storyDetailModule, 'detailParagraph1', $event)" @update:rich-text="setIssueModuleString(storyDetailModule, 'detailParagraph1RichText', $event)" /></div>
-                  <div data-story-field="paragraph2"><JournalRichTextField :model-value="issueModuleString(storyDetailModule, 'detailParagraph2')" :rich-text="issueModuleString(storyDetailModule, 'detailParagraph2RichText')" label="故事正文第二段" @update:model-value="setIssueModuleString(storyDetailModule, 'detailParagraph2', $event)" @update:rich-text="setIssueModuleString(storyDetailModule, 'detailParagraph2RichText', $event)" /></div>
-                  <div data-story-field="quote"><JournalRichTextField :model-value="issueModuleString(storyDetailModule, 'detailQuote')" :rich-text="issueModuleString(storyDetailModule, 'detailQuoteRichText')" label="结尾引言" @update:model-value="setIssueModuleString(storyDetailModule, 'detailQuote', $event)" @update:rich-text="setIssueModuleString(storyDetailModule, 'detailQuoteRichText', $event)" /></div>
-                </div>
-              </template>
-              <p v-else class="field-help">这一期还没有「人物纪实」栏目，先到「首页策展」补一个再回来。</p>
-            </section>
-<div v-if="activeContentSection !== 'journal-discussion' && (activeContentSection !== 'journal-story' || storyEditorTab === 'home')" class="issue-module-list"><article v-for="(module, index) in issueForm.draftContent.sections" v-show="selectedIssueModuleId === module.id && isIssueModuleVisibleInJournalSection(module)" :key="module.id" :data-issue-module="module.id" class="issue-module-card">
-              <header><span>{{ String(index + 1).padStart(2, '0') }} · {{ issueModuleLabel(module) }}</span><label class="issue-module-toggle"><input v-model="module.enabled" type="checkbox" />启用</label><button type="button" class="quiet" :disabled="index === 0" aria-label="上移栏目" @click="moveIssueModule(index, -1)">↑</button><button type="button" class="quiet" :disabled="index === issueForm.draftContent.sections.length - 1" aria-label="下移栏目" @click="moveIssueModule(index, 1)">↓</button><button v-if="!['issueMeta','coverStory','cover','opener','question','observationAction','sharedPracticeAction'].includes(module.type)" type="button" class="quiet danger" aria-label="删除栏目" @click="removeIssueModule(index)">删除</button></header>
-              <div v-if="module.type === 'coverStory' || module.type === 'cover' || module.type === 'story' || module.type === 'image'" class="form-grid"><label v-if="module.type === 'coverStory' || module.type === 'cover' || module.type === 'story' || module.type === 'image'">上传 / 替换图片<input type="file" accept="image/jpeg,image/png,image/webp" @change="selectIssueModuleFile(module, $event)" /></label><label>图片对象路径<input :value="String(module.imageObjectKey || '')" placeholder="content/image/..." @input="setIssueModuleText(module, 'imageObjectKey', $event)" /></label><label>图片替代文本<input :value="String(module.altText || '')" @input="setIssueModuleText(module, 'altText', $event)" /></label></div>
-              <div v-if="module.type === 'coverStory' || module.type === 'cover' || module.type === 'story'" class="journal-issue-field" :data-issue-field="module.type === 'coverStory' || module.type === 'cover' ? 'theme' : undefined" :class="{ 'is-invalid': (module.type === 'coverStory' || module.type === 'cover') && issueFieldErrors.theme }"><div><JournalRichTextField :model-value="issueModuleString(module, 'title')" :rich-text="issueModuleString(module, 'titleRichText')" :label="module.type === 'story' ? '标题 / 人物引言' : '本期主题'" :invalid="module.type === 'coverStory' || module.type === 'cover' ? Boolean(issueFieldErrors.theme) : false" :error="module.type === 'coverStory' || module.type === 'cover' ? issueFieldErrors.theme || '' : ''" @update:model-value="setIssueModuleString(module, 'title', $event)" @update:rich-text="setIssueModuleString(module, 'titleRichText', $event)" /></div></div>
-              <div v-else-if="module.type === 'contents'"><div><JournalRichTextField :model-value="issueModuleString(module, 'title')" :rich-text="issueModuleString(module, 'titleRichText')" label="目录标题" @update:model-value="setIssueModuleString(module, 'title', $event)" @update:rich-text="setIssueModuleString(module, 'titleRichText', $event)" /></div></div>
-              <div v-else-if="module.type === 'archive'"><div><JournalRichTextField :model-value="issueModuleString(module, 'title')" :rich-text="issueModuleString(module, 'titleRichText')" label="档案区标题" @update:model-value="setIssueModuleString(module, 'title', $event)" @update:rich-text="setIssueModuleString(module, 'titleRichText', $event)" /></div></div>
-              <div v-else-if="module.type !== 'issueMeta' && module.type !== 'audio'" class="journal-issue-field" :data-issue-field="module.type === 'question' ? 'question' : undefined" :class="{ 'is-invalid': module.type === 'question' && issueFieldErrors.question }"><div><JournalRichTextField :model-value="issueModuleString(module, 'title')" :rich-text="issueModuleString(module, 'titleRichText')" :label="module.type === 'question' ? '本期问题' : '标题 / 引言'" :invalid="module.type === 'question' ? Boolean(issueFieldErrors.question) : false" :error="module.type === 'question' ? issueFieldErrors.question || '' : ''" @update:model-value="setIssueModuleString(module, 'title', $event)" @update:rich-text="setIssueModuleString(module, 'titleRichText', $event)" /></div></div>
-              <div v-if="module.type === 'issueMeta' || module.type === 'coverStory' || module.type === 'story' || module.type === 'question'"><div><JournalRichTextField :model-value="issueModuleString(module, 'eyebrow')" :rich-text="issueModuleString(module, 'eyebrowRichText')" label="栏目眉题" @update:model-value="setIssueModuleString(module, 'eyebrow', $event)" @update:rich-text="setIssueModuleString(module, 'eyebrowRichText', $event)" /></div></div>
-              <div v-if="module.type === 'story'" class="form-grid"><div><JournalRichTextField :model-value="issueModuleString(module, 'captionLeft')" :rich-text="issueModuleString(module, 'captionLeftRichText')" label="图片左侧说明" @update:model-value="setIssueModuleString(module, 'captionLeft', $event)" @update:rich-text="setIssueModuleString(module, 'captionLeftRichText', $event)" /></div><div><JournalRichTextField :model-value="issueModuleString(module, 'captionRight')" :rich-text="issueModuleString(module, 'captionRightRichText')" label="图片右侧说明" @update:model-value="setIssueModuleString(module, 'captionRight', $event)" @update:rich-text="setIssueModuleString(module, 'captionRightRichText', $event)" /></div></div>
-              <div v-if="module.type === 'storyAction'" class="form-grid"><label>跳转目标栏目<input :value="String(module.targetId || 'story')" maxlength="64" @input="setIssueModuleText(module, 'targetId', $event)" /></label></div>
-              <div v-if="module.type === 'issueMeta'"><div><JournalRichTextField :model-value="issueModuleString(module, 'month')" :rich-text="issueModuleString(module, 'monthRichText')" label="月份文字" @update:model-value="setIssueModuleString(module, 'month', $event)" @update:rich-text="setIssueModuleString(module, 'monthRichText', $event)" /></div></div>
-              <div v-if="module.body !== undefined || ['coverStory','opener','story','question','observationAction','sharedPracticeAction','brandFooter'].includes(module.type)"><div><JournalRichTextField :model-value="issueModuleString(module, 'body')" :rich-text="issueModuleString(module, 'bodyRichText')" label="正文 / 说明" @update:model-value="setIssueModuleString(module, 'body', $event)" @update:rich-text="setIssueModuleString(module, 'bodyRichText', $event)" /></div></div>
-              <details v-if="module.type === 'contents'" class="issue-module-details"><summary>编辑四条目录内容</summary><div class="form-grid"><div><JournalRichTextField :model-value="issueModuleString(module, 'entry1Label')" :rich-text="issueModuleString(module, 'entry1LabelRichText')" label="01 栏目" @update:model-value="setIssueModuleString(module, 'entry1Label', $event)" @update:rich-text="setIssueModuleString(module, 'entry1LabelRichText', $event)" /></div><div><JournalRichTextField :model-value="issueModuleString(module, 'entry1Summary')" :rich-text="issueModuleString(module, 'entry1SummaryRichText')" label="01 说明" @update:model-value="setIssueModuleString(module, 'entry1Summary', $event)" @update:rich-text="setIssueModuleString(module, 'entry1SummaryRichText', $event)" /></div><div><JournalRichTextField :model-value="issueModuleString(module, 'entry2Label')" :rich-text="issueModuleString(module, 'entry2LabelRichText')" label="02 栏目" @update:model-value="setIssueModuleString(module, 'entry2Label', $event)" @update:rich-text="setIssueModuleString(module, 'entry2LabelRichText', $event)" /></div><div><JournalRichTextField :model-value="issueModuleString(module, 'entry2Summary')" :rich-text="issueModuleString(module, 'entry2SummaryRichText')" label="02 说明" @update:model-value="setIssueModuleString(module, 'entry2Summary', $event)" @update:rich-text="setIssueModuleString(module, 'entry2SummaryRichText', $event)" /></div><div><JournalRichTextField :model-value="issueModuleString(module, 'entry3Label')" :rich-text="issueModuleString(module, 'entry3LabelRichText')" label="03 栏目" @update:model-value="setIssueModuleString(module, 'entry3Label', $event)" @update:rich-text="setIssueModuleString(module, 'entry3LabelRichText', $event)" /></div><div><JournalRichTextField :model-value="issueModuleString(module, 'entry3Summary')" :rich-text="issueModuleString(module, 'entry3SummaryRichText')" label="03 说明" @update:model-value="setIssueModuleString(module, 'entry3Summary', $event)" @update:rich-text="setIssueModuleString(module, 'entry3SummaryRichText', $event)" /></div><div><JournalRichTextField :model-value="issueModuleString(module, 'entry4Label')" :rich-text="issueModuleString(module, 'entry4LabelRichText')" label="04 栏目" @update:model-value="setIssueModuleString(module, 'entry4Label', $event)" @update:rich-text="setIssueModuleString(module, 'entry4LabelRichText', $event)" /></div><div><JournalRichTextField :model-value="issueModuleString(module, 'entry4Summary')" :rich-text="issueModuleString(module, 'entry4SummaryRichText')" label="04 说明" @update:model-value="setIssueModuleString(module, 'entry4Summary', $event)" @update:rich-text="setIssueModuleString(module, 'entry4SummaryRichText', $event)" /></div></div><p class="field-help">四项分别链接到人物、微声音、观察和共同实践；目标由小程序固定，不接收自定义路由。</p></details>
-              <details v-if="module.type === 'archive'" class="issue-module-details"><summary>编辑策展条目</summary><div class="form-grid"><div><JournalRichTextField :model-value="issueModuleString(module, 'entryLabel')" :rich-text="issueModuleString(module, 'entryLabelRichText')" label="刊期说明" @update:model-value="setIssueModuleString(module, 'entryLabel', $event)" @update:rich-text="setIssueModuleString(module, 'entryLabelRichText', $event)" /></div><div><JournalRichTextField :model-value="issueModuleString(module, 'entryTitle')" :rich-text="issueModuleString(module, 'entryTitleRichText')" label="档案标题" @update:model-value="setIssueModuleString(module, 'entryTitle', $event)" @update:rich-text="setIssueModuleString(module, 'entryTitleRichText', $event)" /></div></div><p class="field-help">当前只展示档案预告；旧期详情入口尚未开放。</p></details>
-              <div v-if="module.type === 'coverStory'" class="form-grid cover-story-typography"><label>主题标题字号（rpx）<input type="number" min="20" max="120" step="1" :value="Number(module.titleFontSize || 72)" @input="setIssueModuleText(module, 'titleFontSize', $event)" /></label><label>主题标题颜色<input type="color" :value="String(module.titleColor || '#59483d')" @input="setIssueModuleText(module, 'titleColor', $event)" /></label><label>主题说明字号（rpx）<input type="number" min="20" max="120" step="1" :value="Number(module.bodyFontSize || 30)" @input="setIssueModuleText(module, 'bodyFontSize', $event)" /></label><label>主题说明颜色<input type="color" :value="String(module.bodyColor || '#40362f')" @input="setIssueModuleText(module, 'bodyColor', $event)" /></label></div>
-              <div v-if="module.type === 'coverStory'" class="form-grid"><div><JournalRichTextField :model-value="issueModuleString(module, 'captionLeft')" :rich-text="issueModuleString(module, 'captionLeftRichText')" label="封面左侧说明" @update:model-value="setIssueModuleString(module, 'captionLeft', $event)" @update:rich-text="setIssueModuleString(module, 'captionLeftRichText', $event)" /></div><div><JournalRichTextField :model-value="issueModuleString(module, 'captionRight')" :rich-text="issueModuleString(module, 'captionRightRichText')" label="封面右侧说明" @update:model-value="setIssueModuleString(module, 'captionRight', $event)" @update:rich-text="setIssueModuleString(module, 'captionRightRichText', $event)" /></div><div><JournalRichTextField :model-value="issueModuleString(module, 'byline')" :rich-text="issueModuleString(module, 'bylineRichText')" label="策展署名" @update:model-value="setIssueModuleString(module, 'byline', $event)" @update:rich-text="setIssueModuleString(module, 'bylineRichText', $event)" /></div></div>
-              <section v-if="module.type === 'audio'" class="issue-audio-editor" @focusin="focusAudioField">
-                <p class="field-help">最多可添加 20 段，每段可以是声音或视频；至少 1 段有可播放文件即可。每段可配置最多 8 个详情页操作模块（小程序页面、网站或分享）。视频建议使用 MP4（H.264），单个文件不超过 200 MB。发布后小程序才会显示更新。</p>
-                <div class="form-grid">
-                  <div data-audio-field="hero:title"><div><JournalRichTextField :model-value="issueModuleString(module, 'title')" :rich-text="issueModuleString(module, 'titleRichText')" label="列表页标题" @update:model-value="setIssueModuleString(module, 'title', $event)" @update:rich-text="setIssueModuleString(module, 'titleRichText', $event)" /></div></div>
-                  <div data-audio-field="hero:subtitle"><div><JournalRichTextField :model-value="issueModuleString(module, 'subtitle')" :rich-text="issueModuleString(module, 'subtitleRichText')" label="列表页副标题" @update:model-value="setIssueModuleString(module, 'subtitle', $event)" @update:rich-text="setIssueModuleString(module, 'subtitleRichText', $event)" /></div></div>
-                </div>
-                <article v-for="(track, trackIndex) in issueAudioTracks(module)" :key="track.id" :data-audio-track="track.id" class="issue-audio-track">
-                  <header><strong>{{ trackIndex === 0 ? '主微声音' : `更多微声音 ${String(trackIndex + 1).padStart(2, '0')}` }}</strong><span class="issue-audio-kind">{{ track.mediaType === 'video' ? '视频' : '声音' }}</span><button v-if="trackIndex > 0" type="button" class="quiet danger" :disabled="uploading" @click="removeIssueAudioTrack(module, trackIndex)">移除</button></header>
-                  <div class="form-grid">
-                    <label :data-audio-field="`track:${track.id}:type`">媒体类型<select :value="track.mediaType" :disabled="uploading" @change="setIssueAudioTrackMediaType(track, module, $event)"><option value="audio">声音</option><option value="video">视频</option></select></label>
-                    <div :data-audio-field="`track:${track.id}:title`"><JournalRichTextField :model-value="issueAudioTrackString(track, 'title')" :rich-text="track.titleRichText || ''" label="列表标题" @update:model-value="setIssueAudioTrackPlainText(track, 'title', $event)" @update:rich-text="setIssueAudioTrackRichText(track, 'title', $event)" /></div>
-                    <label :data-audio-field="`track:${track.id}:duration`">时长文字<input :value="track.duration" maxlength="20" placeholder="01:12" @input="setIssueAudioTrackText(track, 'duration', $event)" /></label>
-                    <label :data-audio-field="`track:${track.id}:file`">上传 / 替换{{ track.mediaType === 'video' ? '视频' : '音频' }}<input type="file" :accept="track.mediaType === 'video' ? 'video/mp4,video/quicktime,video/webm' : 'audio/mpeg,audio/mp4,audio/wav,audio/x-m4a'" :disabled="uploading" @change="selectIssueAudioTrackFile(module, track, $event)" /></label>
-                    <label :data-audio-field="`track:${track.id}:file`">媒体对象路径<input :value="track.mediaType === 'video' ? String(track.videoObjectKey || '') : String(track.audioObjectKey || '')" :placeholder="track.mediaType === 'video' ? 'content/video/...' : 'content/audio/...'" readonly /></label>
-                  </div>
-                  <video v-if="track.mediaType === 'video' && issueModulePreviewUrls[issueAudioTrackPreviewKey(module.id, track.id)]" class="media-preview-video" controls preload="metadata" :src="issueModulePreviewUrls[issueAudioTrackPreviewKey(module.id, track.id)]">当前浏览器不支持视频预览</video>
-                  <audio v-else-if="issueModulePreviewUrls[issueAudioTrackPreviewKey(module.id, track.id)]" class="media-preview-audio" controls preload="none" :src="issueModulePreviewUrls[issueAudioTrackPreviewKey(module.id, track.id)]">当前浏览器不支持音频试听</audio>
-                  <div class="audio-field-grid">
-                    <div :data-audio-field="`track:${track.id}:detailTitle`"><JournalRichTextField :model-value="issueAudioTrackString(track, 'detailTitle')" :rich-text="track.detailTitleRichText || ''" label="详情页标题" @update:model-value="setIssueAudioTrackPlainText(track, 'detailTitle', $event)" @update:rich-text="setIssueAudioTrackRichText(track, 'detailTitle', $event)" /></div>
-                    <div :data-audio-field="`track:${track.id}:subtitle`"><JournalRichTextField :model-value="issueAudioTrackString(track, 'subtitle')" :rich-text="track.subtitleRichText || ''" label="引言说明" @update:model-value="setIssueAudioTrackPlainText(track, 'subtitle', $event)" @update:rich-text="setIssueAudioTrackRichText(track, 'subtitle', $event)" /></div>
-                    <div :data-audio-field="`track:${track.id}:description`"><JournalRichTextField :model-value="issueAudioTrackString(track, 'description')" :rich-text="track.descriptionRichText || ''" label="这段声音 / 视频的解释" @update:model-value="setIssueAudioTrackPlainText(track, 'description', $event)" @update:rich-text="setIssueAudioTrackRichText(track, 'description', $event)" /></div>
-                    <div :data-audio-field="`track:${track.id}:quote`"><JournalRichTextField :model-value="issueAudioTrackString(track, 'quote')" :rich-text="track.quoteRichText || ''" label="引言" @update:model-value="setIssueAudioTrackPlainText(track, 'quote', $event)" @update:rich-text="setIssueAudioTrackRichText(track, 'quote', $event)" /></div>
-                    <div class="audio-field-wide" :data-audio-field="`track:${track.id}:transcript`"><JournalRichTextField :model-value="issueAudioTrackString(track, 'transcript')" :rich-text="track.transcriptRichText || ''" label="音频文字稿" @update:model-value="setIssueAudioTrackPlainText(track, 'transcript', $event)" @update:rich-text="setIssueAudioTrackRichText(track, 'transcript', $event)" /></div>
-                  </div>
-                  <details class="issue-module-details issue-audio-actions-editor" :data-audio-field="`track:${track.id}:actions`" open>
-                    <summary><span>详情页操作</span><span class="issue-audio-action-count">{{ (track.actions || []).length }} / {{ maxIssueAudioActions }}</span></summary>
-                    <div class="issue-audio-actions-body">
-                      <p class="field-help">按钮将按添加顺序显示在微声音正文下方，可用于分享或跳转。</p>
-                      <div v-for="(action, actionIndex) in (track.actions || [])" :key="action.id" class="issue-audio-action-row">
-                        <strong class="issue-audio-action-title">操作 {{ String(actionIndex + 1).padStart(2, '0') }}</strong>
-                        <button type="button" class="quiet danger issue-audio-action-remove" :disabled="uploading" :aria-label="`移除操作模块 ${action.label || actionIndex + 1}`" @click="removeIssueAudioAction(track, actionIndex)">移除</button>
-                        <div class="issue-audio-action-settings">
-                          <label>操作类型<select :value="action.kind" :disabled="uploading" @change="setIssueAudioActionKind(action, $event)"><option value="page">小程序页面</option><option value="web">网站</option><option value="share">分享给朋友</option></select></label>
-                          <label v-if="action.kind === 'page'">小程序页面路径<input list="issue-module-page-presets" :value="action.path || ''" maxlength="512" placeholder="/pages/story-detail/index?id=story" :disabled="uploading" @input="setIssueAudioActionText(action, 'path', $event)" /></label>
-                          <label v-else-if="action.kind === 'web'">网站链接（HTTPS）<input type="url" :value="action.url || ''" maxlength="2048" placeholder="https://example.com/article" :disabled="uploading" @input="setIssueAudioActionText(action, 'url', $event)" /></label>
-                          <p v-else class="issue-audio-action-hint">点击后打开微信分享面板，无需填写跳转地址。</p>
-                        </div>
-                        <div class="issue-audio-action-label"><JournalRichTextField :model-value="action.label" :rich-text="action.labelRichText || ''" label="按钮文字" :disabled="uploading" @update:model-value="setIssueAudioActionLabel(action, $event)" @update:rich-text="setIssueAudioActionLabelRichText(action, $event)" /></div>
-                      </div>
-                      <button v-if="(track.actions || []).length < maxIssueAudioActions" type="button" class="quiet issue-audio-action-add" :disabled="uploading" @click="addIssueAudioAction(track)">＋ 添加操作模块</button>
-                      <p v-else class="field-help">已添加 {{ maxIssueAudioActions }} 个操作，达到数量上限。</p>
-                    </div>
-                  </details>
-                </article>
-                <button v-if="issueAudioTracks(module).length < maxIssueAudioTracks" type="button" class="secondary" :disabled="uploading" @click="addIssueAudioTrack(module)">＋ 添加微声音</button>
-                <p v-else class="field-help">已达到 20 段上限。</p>
-              </section>
-              <div v-if="module.transcript !== undefined && module.type !== 'audio'"><div><JournalRichTextField :model-value="issueModuleString(module, 'transcript')" :rich-text="issueModuleString(module, 'transcriptRichText')" label="音频文字稿" @update:model-value="setIssueModuleString(module, 'transcript', $event)" @update:rich-text="setIssueModuleString(module, 'transcriptRichText', $event)" /></div></div>
-              <div v-if="module.text !== undefined"><div><JournalRichTextField :model-value="issueModuleString(module, 'text')" :rich-text="issueModuleString(module, 'textRichText')" label="引言内容" @update:model-value="setIssueModuleString(module, 'text', $event)" @update:rich-text="setIssueModuleString(module, 'textRichText', $event)" /></div></div>
-              <div v-if="module.attribution !== undefined"><div><JournalRichTextField :model-value="issueModuleString(module, 'attribution')" :rich-text="issueModuleString(module, 'attributionRichText')" label="引言署名" @update:model-value="setIssueModuleString(module, 'attribution', $event)" @update:rich-text="setIssueModuleString(module, 'attributionRichText', $event)" /></div></div>
-              <div v-if="module.caption !== undefined"><div><JournalRichTextField :model-value="issueModuleString(module, 'caption')" :rich-text="issueModuleString(module, 'captionRichText')" label="图片说明" @update:model-value="setIssueModuleString(module, 'caption', $event)" @update:rich-text="setIssueModuleString(module, 'captionRichText', $event)" /></div></div>
-              <details v-if="module.type !== 'audio'" class="issue-module-details issue-module-link-editor">
-                <summary>模块跳转（小程序页面 / 网站）</summary>
-                <div class="form-grid">
-                  <label>跳转类型<select :value="String(module.linkType || 'none')" @change="setIssueModuleLinkType(module, $event)"><option value="none">不跳转</option><option value="page">小程序页面</option><option value="web">网站</option></select></label>
-                  <div><div><JournalRichTextField :model-value="issueModuleString(module, 'linkLabel')" :rich-text="issueModuleString(module, 'linkLabelRichText')" label="入口文字" @update:model-value="setIssueModuleString(module, 'linkLabel', $event)" @update:rich-text="setIssueModuleString(module, 'linkLabelRichText', $event)" /></div></div>
-                </div>
-                <label v-if="module.linkType === 'page'">小程序页面路径<input list="issue-module-page-presets" :value="String(module.linkPath || '')" maxlength="512" placeholder="/pages/story-detail/index?id=story" @input="setIssueModuleText(module, 'linkPath', $event)" /></label>
-                <label v-if="module.linkType === 'web'">网站链接（HTTPS）<input type="url" :value="String(module.linkUrl || '')" maxlength="2048" placeholder="https://example.com/article" @input="setIssueModuleText(module, 'linkUrl', $event)" /></label>
-                <p class="field-help">配置后，该栏目底部会出现入口。小程序页面须以 /pages/ 开头；网站须为 HTTPS，并先在小程序后台配置业务域名。</p>
-              </details>
-            </article></div>
-            <section v-if="activeContentSection === 'journal-archive'" class="panel journal-past-panel">
-              <div class="section-heading"><div><p class="eyebrow">PAST ISSUES</p><h3>往期与归档期次</h3></div><small>由期刊状态自动生成，不能手工新增</small></div>
-              <p class="field-help">这里只读展示当前期之外的线上与归档期次；「策展档案」栏目的入口文案在上方编辑。旧期正文仍按各自发布版本保留。</p>
-              <div class="journal-past-list">
-                <article v-for="item in journalPastIssues" :key="item.id">
-                  <div class="journal-past-copy"><small><RichTextView inline :text="item.publishedMonth || item.month" :rich-text="item.publishedMonthRichText || item.monthRichText" /> · {{ item.code }}</small><strong><RichTextView inline :text="item.publishedTheme || item.theme" :rich-text="item.publishedThemeRichText || item.themeRichText" /></strong><span>{{ journalIssueStatusLabel(item.status) }} · v{{ item.publishedVersion }}</span></div>
-                  <div class="journal-past-actions">
-                    <button type="button" class="quiet" @click="editIssue(item)">载入此期</button>
-                    <button v-if="item.status === 'published'" type="button" class="quiet" :disabled="issueActionBusy" :aria-label="`归档期刊 ${item.code}`" @click="openIssueLifecycleAction(item, 'archive')">归档</button>
-                    <button v-if="item.status === 'archived'" type="button" class="quiet" :disabled="issueActionBusy" :aria-label="`恢复期刊 ${item.code} 为草稿`" @click="openIssueLifecycleAction(item, 'restore')">恢复草稿</button>
-                    <button type="button" class="quiet danger" :disabled="issueActionBusy" :aria-label="`删除期刊 ${item.code}`" @click="openIssueLifecycleAction(item, 'delete')">删除</button>
-                  </div>
-                </article>
-                <p v-if="!journalPastIssues.length" class="muted">还没有其他往期或归档期次。</p>
-              </div>
-            </section>
-            <p v-if="issueConflict" class="error" role="alert">草稿已被其他管理员修改；本地内容已保留，请载入最新版本后核对。 <button type="button" class="quiet" :disabled="uploading" @click="rebaseIssueEdits">载入最新版本</button></p>
-            <p v-if="issueSaveMessage" class="status-message" role="status">{{ issueSaveMessage }}</p>
-            <footer class="journal-savebar" :class="{ 'is-dirty': issueDraftDirty }">
-              <div class="journal-savebar-copy"><strong>{{ uploading ? '正在处理，请稍候…' : issueDraftDirty ? '有未保存的修改' : '草稿已与云端同步' }}</strong><small>整份期刊草稿 · 保存会同时写入期号、首页、人物、声音、讨论与往期入口</small><PublicationStatus :saved-at="issueSavedAt" :published-version="journalCurrentIssue?.publishedVersion" :can-view="Boolean(journalCurrentIssue?.publishedVersion)" @view="publishedPreview = 'issue'" /><small>保存草稿后，需确认发布整期才会更新小程序。</small></div>
-              <div class="form-actions"><button type="submit" :disabled="uploading || issueConflict">{{ uploading ? '保存中…' : '保存整份草稿' }}</button><button type="button" class="quiet" :disabled="uploading || issueConflict || issueDraftDirty" @click="publishIssue">确认发布整期</button></div>
-            </footer>
-          </template>
-          </form>
-        </div>
-      </section>
+        </section>
+      </JournalIssueEditor>
       <section v-if="activeSection === 'content' && activeContentSection === 'media'" id="content-media" class="content-area">
         <div class="journal-page-head">
           <div class="journal-page-head-copy"><p class="eyebrow">EDITORIAL / MEDIA</p><small>全局媒体资源，独立于期刊草稿；上传后的封面、人物图与音频可在这里复核、试听和回收，保存期刊时不会改动这里。</small></div>
@@ -8293,7 +7963,7 @@ onBeforeUnmount(() => {
         <div class="section-heading"><div><p class="eyebrow">PRACTICE PAGE</p><h2>实践页面文案</h2></div></div>
         <div v-if="!practiceContent" class="practice-empty">
           <p class="muted">实践页面配置尚未读取。</p>
-          <button class="quiet" :disabled="dashboardLoading" @click="loadDashboard">{{ dashboardLoading ? '读取中…' : '重新读取' }}</button>
+          <button class="quiet" :disabled="dashboardLoading" @click="loadDashboard()">{{ dashboardLoading ? '读取中…' : '重新读取' }}</button>
         </div>
         <div v-else-if="practiceContent" class="preview-layout has-preview">
           <aside class="preview-rail" aria-label="小程序实践页预览">
@@ -8350,7 +8020,7 @@ onBeforeUnmount(() => {
         <div class="section-heading"><div><p class="eyebrow">PRACTICE / DIRECTORY</p><h2>实践目录</h2></div></div>
         <div v-if="!practiceContent" class="practice-empty">
           <p class="muted">实践页面配置尚未读取。</p>
-          <button class="quiet" :disabled="dashboardLoading" @click="loadDashboard">{{ dashboardLoading ? '读取中…' : '重新读取' }}</button>
+          <button class="quiet" :disabled="dashboardLoading" @click="loadDashboard()">{{ dashboardLoading ? '读取中…' : '重新读取' }}</button>
         </div>
         <div v-else class="preview-layout has-preview">
           <aside class="preview-rail" aria-label="小程序实践页预览">
@@ -8418,7 +8088,7 @@ onBeforeUnmount(() => {
           <button type="button" role="tab" :class="{ active: practiceEntryTab('observation') === 'home' }" :aria-selected="practiceEntryTab('observation') === 'home'" @click="setPracticeEntryTab('observation', 'home')">首页入口</button>
           <button type="button" role="tab" :class="{ active: practiceEntryTab('observation') === 'detail' }" :aria-selected="practiceEntryTab('observation') === 'detail'" @click="setPracticeEntryTab('observation', 'detail')">详情页</button>
         </div>
-        <div v-if="!practiceContent" class="practice-empty"><p class="muted">此刻观察内容尚未读取。</p><button class="quiet" :disabled="dashboardLoading" @click="loadDashboard">{{ dashboardLoading ? '读取中…' : '重新读取' }}</button></div>
+        <div v-if="!practiceContent" class="practice-empty"><p class="muted">此刻观察内容尚未读取。</p><button class="quiet" :disabled="dashboardLoading" @click="loadDashboard()">{{ dashboardLoading ? '读取中…' : '重新读取' }}</button></div>
         <div v-else-if="practiceContent" class="preview-layout has-preview">
           <aside class="preview-rail" aria-label="小程序此刻观察页预览">
             <PracticePagePreview v-if="practiceEntryTab('observation') === 'home'" :content="practiceContent" :active-key="activePracticeKey" @pick="pickPracticeKey" />
@@ -8610,7 +8280,7 @@ onBeforeUnmount(() => {
           <button type="button" role="tab" :class="{ active: practiceEntryTab('shared-practice') === 'home' }" :aria-selected="practiceEntryTab('shared-practice') === 'home'" @click="setPracticeEntryTab('shared-practice', 'home')">首页入口</button>
           <button type="button" role="tab" :class="{ active: practiceEntryTab('shared-practice') === 'detail' }" :aria-selected="practiceEntryTab('shared-practice') === 'detail'" @click="setPracticeEntryTab('shared-practice', 'detail')">详情页</button>
         </div>
-        <div v-if="!practiceContent" class="practice-empty"><p class="muted">共同实践内容尚未读取。</p><button class="quiet" :disabled="dashboardLoading" @click="loadDashboard">{{ dashboardLoading ? '读取中…' : '重新读取' }}</button></div>
+        <div v-if="!practiceContent" class="practice-empty"><p class="muted">共同实践内容尚未读取。</p><button class="quiet" :disabled="dashboardLoading" @click="loadDashboard()">{{ dashboardLoading ? '读取中…' : '重新读取' }}</button></div>
         <div v-else-if="practiceContent" class="preview-layout has-preview">
           <aside class="preview-rail" aria-label="小程序共同实践页预览">
             <PracticePagePreview v-if="practiceEntryTab('shared-practice') === 'home'" :content="practiceContent" :active-key="activePracticeKey" @pick="pickPracticeKey" />
@@ -8815,7 +8485,7 @@ onBeforeUnmount(() => {
         <div class="section-heading"><div><p class="eyebrow">MY PAGE CONTENT</p><h2>我的页面设置</h2></div></div>
         <div v-if="!minePageContent" class="practice-empty">
           <p class="muted">我的页面设置尚未读取。</p>
-          <button class="quiet" :disabled="dashboardLoading" @click="loadDashboard">{{ dashboardLoading ? '读取中…' : '重新读取' }}</button>
+          <button class="quiet" :disabled="dashboardLoading" @click="loadDashboard()">{{ dashboardLoading ? '读取中…' : '重新读取' }}</button>
         </div>
         <div v-else-if="minePageContent" class="preview-layout has-preview">
           <aside class="preview-rail" aria-label="小程序我的页面预览">
@@ -8982,26 +8652,24 @@ onBeforeUnmount(() => {
       <section v-if="activeSection === 'discussion-restrictions'" id="discussion-restrictions" class="content-area discussion-management discussion-restrictions-page">
         <div class="section-heading discussion-page-heading">
           <div><p class="eyebrow">TOGETHER / ACCESS</p><h2>一起谈谈权限</h2><p class="admin-page-description">单独管理会员查看和参与一起谈谈的权限，不影响账号登录、观察、实践和商城。</p></div>
-          <div class="section-tools discussion-page-actions">
-            <button type="button" class="quiet" :disabled="discussionRestrictionLoading" @click="refreshDiscussionRestrictions()">{{ discussionRestrictionLoading ? '刷新中…' : '刷新记录' }}</button>
-            <button type="button" class="discussion-primary-action" @click="openNewDiscussionRestrictionDialog">停用权限</button>
-          </div>
         </div>
 
-        <div class="discussion-restriction-notice"><strong>仅停用一起谈谈权限</strong><span>停用后，该会员不能查看或参与一起谈谈；账号仍可正常登录，观察、实践和商城等功能不受影响。临时停用到期自动恢复，永久停用需手动恢复。</span></div>
         <p v-if="discussionRestrictionCreateMessage" class="status-message" role="status">{{ discussionRestrictionCreateMessage }}</p>
         <p v-if="discussionRestrictionActionMessage" class="status-message" role="status">{{ discussionRestrictionActionMessage }}</p>
         <p v-if="discussionRestrictionError" class="error" role="alert">{{ discussionRestrictionError }}</p>
 
         <div class="discussion-summary-tabs" aria-label="一起谈谈权限状态概览">
-          <button v-for="status in discussionRestrictionStatuses" :key="status" type="button" :class="{ active: discussionRestrictionStatus === status }" @click="discussionRestrictionStatus = status; refreshDiscussionRestrictions()"><span>{{ discussionRestrictionStatusLabel(status) }}</span><strong>{{ discussionRestrictionSummary[status] }}</strong></button>
-          <button type="button" :class="{ active: discussionRestrictionStatus === '' }" @click="discussionRestrictionStatus = ''; refreshDiscussionRestrictions()"><span>全部</span><strong>{{ discussionRestrictionGrandTotal }}</strong></button>
+          <button v-for="status in discussionRestrictionStatuses" :key="status" type="button" :class="{ active: discussionRestrictionStatus === status }" :aria-pressed="discussionRestrictionStatus === status" @click="discussionRestrictionStatus = status; refreshDiscussionRestrictions()"><span>{{ discussionRestrictionStatusLabel(status) }}</span><strong>{{ discussionRestrictionSummary[status] }}</strong></button>
+          <button type="button" :class="{ active: discussionRestrictionStatus === '' }" :aria-pressed="discussionRestrictionStatus === ''" @click="discussionRestrictionStatus = ''; refreshDiscussionRestrictions()"><span>全部</span><strong>{{ discussionRestrictionGrandTotal }}</strong></button>
         </div>
 
         <div class="discussion-table-panel">
           <div class="discussion-table-toolbar">
-            <div><strong>权限记录</strong><small>按状态筛选，及时恢复临时或永久停用的权限。</small></div>
-            <div class="filters" aria-label="一起谈谈权限筛选"><label>权限状态<select v-model="discussionRestrictionStatus" @change="refreshDiscussionRestrictions"><option value="active">停用中</option><option value="scheduled">待停用</option><option value="expired">已到期</option><option value="revoked">已恢复</option><option value="">全部</option></select></label></div>
+            <div><strong>权限记录</strong><small>{{ discussionRestrictionStatus ? discussionRestrictionStatusLabel(discussionRestrictionStatus) : '全部' }} · {{ discussionRestrictionTotal }} 条记录</small></div>
+            <div class="section-tools discussion-page-actions">
+              <button type="button" class="quiet" :disabled="discussionRestrictionLoading" @click="refreshDiscussionRestrictions()">{{ discussionRestrictionLoading ? '刷新中…' : '刷新记录' }}</button>
+              <button type="button" class="discussion-primary-action" @click="openNewDiscussionRestrictionDialog">停用权限</button>
+            </div>
           </div>
           <div class="discussion-restriction-table" aria-live="polite">
             <div class="discussion-restriction-head"><span>用户</span><span>停用原因</span><span>停用期限</span><span>状态</span><span>操作人</span><span>操作</span></div>
@@ -9406,16 +9074,10 @@ onBeforeUnmount(() => {
   </div>
 </section>
 
-      <ModuleStateMachine
-        v-if="activeSection === 'status-machine'"
-        ref="moduleStateMachine"
-        :active="activeSection === 'status-machine'"
+      <SystemHealth
+        v-if="activeSection === 'system-health' && canAccessModule('settings')"
         :api-base="apiBase"
-        :token="token"
-        :can-transition="isSuperAdmin"
         :request="apiFetch"
-        :response-message="responseMessage"
-        @unauthorized="logout('后台登录已过期，请重新登录。')"
       />
       <section v-if="activeSection === 'employees' && isSuperAdmin" id="employee-access" class="content-area employee-page">
         <div class="employee-hero">
@@ -9704,8 +9366,10 @@ onBeforeUnmount(() => {
         </section>
       </div>
     </Teleport>
-    <footer v-if="!loggedIn" class="filing-footer" aria-label="网站备案信息">
-      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">蜀ICP备2026044906号-1</a>
-    </footer>
   </div>
 </template>
+
+<style scoped>
+.dashboard-load-errors { display: grid; gap: 8px; margin: 16px 0; color: #663124; }
+.dashboard-load-errors > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; padding: 8px 14px; border: 1px solid #dfcbc0; border-radius: 8px; background: #fff8f1; }
+</style>

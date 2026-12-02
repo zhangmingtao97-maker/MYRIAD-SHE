@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { DatabaseService } from '../database/database.service';
 import { adminModulesAllow } from './admin-permissions';
@@ -26,7 +26,13 @@ export class AdminAuthGuard implements CanActivate {
       } else {
         const account = await this.database.query<{ role: string; passwordChangeRequired: boolean; modulePermissions: string[] | null }>(
           `select role, password_change_required as "passwordChangeRequired", module_permissions as "modulePermissions"
-             from admin_accounts where id = $1 and status = 'active'`, [payload.sub]);
+             from admin_accounts where id = $1 and status = 'active'`, [payload.sub]).catch((cause) => {
+          throw new ServiceUnavailableException({
+            statusCode: 503,
+            code: 'admin_access_unavailable',
+            message: '暂时无法核验后台权限，请稍后重试。',
+          }, { cause });
+        });
         const row = account.rows[0];
         if (!row || row.role !== payload.role) throw new UnauthorizedException('员工账号已停用或权限已变更，请重新登录');
         // 权限变更后不需要重新登录：每次请求都按数据库中的模块授权判定。
@@ -57,7 +63,7 @@ export class AdminAuthGuard implements CanActivate {
       request.user = { sub: payload.sub, role: payload.role };
       return true;
     } catch (error) {
-      if (error instanceof ForbiddenException) throw error;
+      if (error instanceof ForbiddenException || error instanceof ServiceUnavailableException) throw error;
       throw new UnauthorizedException('管理登录已失效');
     }
   }

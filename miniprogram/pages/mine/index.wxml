@@ -1,7 +1,6 @@
 <view class="page mine-page">
   <view class="brand-topbar mine-topbar" style="padding-top: {{statusBarHeight}}px">
     <view class="brand-topbar-copy" aria-label="MYRIAD SHE">MYRIAD SHE</view>
-    <view class="mine-topbar-meta" aria-hidden="true">MINE / 我的</view>
   </view>
 
   <view wx:if="{{accountDeleted}}" class="profile-card profile-card-deleted" role="alert">
