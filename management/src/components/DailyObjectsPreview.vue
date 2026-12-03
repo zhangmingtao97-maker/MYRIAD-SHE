@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import PhonePreview from './PhonePreview.vue';
+import { storeProductImageUrl } from '../store-product-image';
 
 interface DailyProductPreview {
   id: string;
@@ -56,13 +57,7 @@ const products = computed(() => props.content.products || []);
 const previewMode = computed(() => props.mode || 'shop');
 
 function productImage(product: DailyProductPreview) {
-  return props.imageUrls[product.id]
-    || (typeof product.image === 'string' && /^(https?:\/\/|\/)/.test(product.image) ? product.image : '');
-}
-
-function productTag(product: DailyProductPreview) {
-  const name = product.name || '未命名商品';
-  return product.enabled === false ? `${name} · 已下架` : name;
+  return storeProductImageUrl(product.image ?? '', props.imageUrls);
 }
 
 function articleImage() {
@@ -177,11 +172,11 @@ const pick = (key: string) => emit('pick', key);
     <div class="daily-preview-catalog">
       <div class="daily-preview-catalog-head"><span>商品目录</span><small>{{ products.length }} 件</small></div>
       <div
-        v-for="product in products"
-        :key="product.id"
-        :data-preview-key="`product:${product.id}`"
-        :class="['preview-block', 'daily-preview-object', { 'is-preview-active': activeKey === `product:${product.id}`, 'is-preview-off': product.enabled === false }]"
-        @click.stop="pick(`product:${product.id}`)"
+        v-for="(product, index) in products"
+        :key="index"
+        :data-preview-key="`product:${index}`"
+        :class="['preview-block', 'daily-preview-object', { 'is-preview-active': activeKey === `product:${index}`, 'is-preview-off': product.enabled === false }]"
+        @click.stop="pick(`product:${index}`)"
       >
         <span class="preview-block-tag">商品 {{ product.id }}</span>
         <img v-if="productImage(product)" class="daily-preview-image" :src="productImage(product)" :alt="product.name || ''" />

@@ -9,6 +9,7 @@ COPY management/ .
 COPY miniprogram/fonts/AppleGaramond.woff2 /miniprogram/fonts/AppleGaramond.woff2
 COPY miniprogram/fonts/SourceHanSerifCN-Regular.woff2 /miniprogram/fonts/SourceHanSerifCN-Regular.woff2
 COPY miniprogram/utils/content.ts /miniprogram/utils/content.ts
+COPY miniprogram/assets/shop/ /miniprogram/assets/shop/
 EXPOSE 61022
 CMD ["npm", "run", "dev"]
 
@@ -24,6 +25,7 @@ COPY management/ .
 COPY miniprogram/fonts/AppleGaramond.woff2 /miniprogram/fonts/AppleGaramond.woff2
 COPY miniprogram/fonts/SourceHanSerifCN-Regular.woff2 /miniprogram/fonts/SourceHanSerifCN-Regular.woff2
 COPY miniprogram/utils/content.ts /miniprogram/utils/content.ts
+COPY miniprogram/assets/shop/ /miniprogram/assets/shop/
 RUN npm run build
 
 FROM nginx:alpine AS production

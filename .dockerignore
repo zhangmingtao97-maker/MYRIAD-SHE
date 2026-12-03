@@ -11,3 +11,6 @@ management/.test-artifacts
 !miniprogram/fonts/*.woff2
 !miniprogram/utils/
 !miniprogram/utils/content.ts
+!miniprogram/assets/
+!miniprogram/assets/shop/
+!miniprogram/assets/shop/**

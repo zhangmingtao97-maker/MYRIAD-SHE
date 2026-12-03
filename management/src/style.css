@@ -287,12 +287,17 @@ h2 { margin: 0; font-family: "MYRIAD Garamond", "MYRIAD Song", serif; font-weigh
 .daily-landing-image > .daily-image-field, .daily-image-metadata { grid-column: 1 / -1; }
 .daily-image-metadata { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .daily-image-metadata label { display: grid; gap: 7px; color: #6e594a; font-size: 13px; }
-.daily-products-heading { display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between; gap: 12px; }
-.daily-products-heading h3 { grid-column: auto; }
-.daily-product-editor { display: grid; grid-column: 1 / -1; gap: 14px; padding: 16px; border: 1px solid #ded3c5; background: #faf6ef; }
-.daily-product-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #663124; }
+.daily-products-heading { display: flex; grid-column: 1 / -1; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
+.daily-products-heading button, .daily-product-picker select { min-height: 44px; }
+.daily-product-picker { display: grid; flex: 1 1 220px; min-width: 0; gap: 6px; }
+.daily-product-picker select { min-width: 0; width: 100%; }
+.daily-product-editor { display: grid; grid-column: 1 / -1; min-width: 0; margin: 0; gap: 14px; padding: 16px; border: 1px solid #ded3c5; background: #faf6ef; }
+.daily-product-editor-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; color: #663124; }
+.daily-product-editor-heading h3 { margin: 0; }
 .daily-product-enabled { display: inline-flex; align-items: center; gap: 8px; color: #6e594a; font-size: 13px; }
 .daily-product-enabled input { accent-color: #663124; }
+.daily-product-image { grid-column: 1 / -1; }
+.daily-product-image .daily-image-upload:focus-within { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
 @media (max-width: 720px) { .daily-image-metadata { grid-template-columns: minmax(0, 1fr); } }
 .mine-settings-layout { display: grid; grid-template-columns: minmax(170px, .35fr) minmax(0, 1fr); align-items: start; gap: 16px; }
 .mine-editor-tabs { position: sticky; top: 20px; display: grid; gap: 8px; padding: 10px; border: 1px solid #ded3c5; background: #f8f4ee; }

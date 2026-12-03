@@ -18,6 +18,7 @@ import RichTextView from './components/RichTextView.vue';
 import JournalHomePreview from './components/JournalHomePreview.vue';
 import PracticePagePreview from './components/PracticePagePreview.vue';
 import DailyObjectsPreview from './components/DailyObjectsPreview.vue';
+import { storeProductImageUrl } from './store-product-image';
 import ImageCropDialog from './components/ImageCropDialog.vue';
 import AboutPagePreview from './components/AboutPagePreview.vue';
 import MinePagePreview from './components/MinePagePreview.vue';
@@ -150,6 +151,11 @@ type DailyObjectsContent = {
   products: DailyObjectsProduct[];
 };
 const dailyObjectsContent = ref<DailyObjectsContent | null>(null);
+const productIndex = ref(0);
+const editedProduct = computed(() => dailyObjectsContent.value?.products[productIndex.value]);
+watch(() => dailyObjectsContent.value?.products.length ?? 0, (count) => {
+  if (productIndex.value >= count) productIndex.value = 0;
+});
 const dailyObjectsDirty = ref(false);
 const dailyObjectsSaving = ref(false);
 const dailyObjectsConflict = ref(false);
@@ -157,6 +163,7 @@ const dailyObjectsMessage = ref('');
 const dailyObjectsError = ref('');
 const dailyObjectUploadingId = ref('');
 const dailyObjectPreviewUrls = ref<Record<string, string>>({});
+const editedProductImage = computed(() => storeProductImageUrl(editedProduct.value?.image ?? '', dailyObjectPreviewUrls.value));
 const dailyObjectArticlePreviewUrl = ref('');
 const dailyObjectsPreviewMode = ref<'landing' | 'shop'>('landing');
 const observationCopyGroups: Array<{ title: string; fields: Array<{ key: ObservationCopyKey; label: string }> }> = [
@@ -1639,7 +1646,7 @@ type DashboardSection = 'overview' | 'practice' | 'content' | 'observations' | '
 type PageSection = 'mine' | 'privacy-policy' | 'user-agreement' | 'legal-history' | 'privacy-page' | 'about-history';
 type PracticeSection = 'practice' | 'practice-directory' | 'observation' | 'shared-practice' | 'daily-objects';
 type ContentSection = JournalSection | PageSection | PracticeSection | 'media';
-const dashboardSectionKeys = new Set<DashboardSection>(['overview', 'practice', 'content', 'observations', 'contributions', 'discussion-restrictions', 'discussion-reports', 'privacy', 'audit', 'members', 'settings', 'store-content', 'store-settings', 'logistics', 'system-health', 'employees', 'life-cards', 'life-card-views']);
+const dashboardSectionKeys = new Set<DashboardSection>(['overview', 'practice', 'content', 'observations', 'contributions', 'discussion-restrictions', 'discussion-reports', 'privacy', 'audit', 'members', 'settings', 'store-content', 'store-products', 'store-settings', 'logistics', 'system-health', 'employees', 'life-cards', 'life-card-views']);
 const contentSectionKeys = new Set<ContentSection>(['practice', 'practice-directory', 'observation', 'shared-practice', 'daily-objects', 'privacy-page', 'about-history', 'privacy-policy', 'user-agreement', 'legal-history', 'media', 'mine', 'journal-list', 'journal-home', 'journal-story', 'journal-audio', 'journal-discussion', 'journal-archive']);
 const journalSections: JournalSection[] = ['journal-list', 'journal-home', 'journal-story', 'journal-audio', 'journal-discussion', 'journal-archive'];
 const pageSections: PageSection[] = ['mine', 'privacy-policy', 'user-agreement', 'legal-history', 'privacy-page', 'about-history'];
@@ -1647,8 +1654,8 @@ const practiceSections: PracticeSection[] = ['practice', 'practice-directory', '
 const operationsSections = ['contributions', 'discussion-restrictions', 'discussion-reports', 'observations', 'privacy', 'audit'] as const;
 const settingsSections = ['settings', 'store-settings'] as const;
 const systemSections = ['settings', 'system-health', 'employees'] as const;
-const storeSections = ['store-content', 'store-settings', 'logistics'] as const;
-const storeModules = { 'store-content': 'practice', 'store-settings': 'settings', logistics: 'logistics' } as const;
+const storeSections = ['store-content', 'store-products', 'store-settings', 'logistics'] as const;
+const storeModules = { 'store-content': 'practice', 'store-products': 'practice', 'store-settings': 'settings', logistics: 'logistics' } as const;
 type StoreSection = typeof storeSections[number];
 const lifeCardSections = ['life-cards', 'life-card-views'] as const;
 type OperationsSection = typeof operationsSections[number];
@@ -1674,6 +1681,9 @@ function isSystemSection(section: DashboardSection | string): section is SystemS
 }
 function isStoreSection(section: DashboardSection): section is StoreSection {
   return (storeSections as readonly string[]).includes(section);
+}
+function isDailyObjectsSection(section: DashboardSection) {
+  return section === 'store-content' || section === 'store-products';
 }
 function isLifeCardSection(section: DashboardSection | string): section is LifeCardSection {
   return (lifeCardSections as readonly string[]).includes(section);
@@ -1796,7 +1806,7 @@ function openStoreSection(section: StoreSection) {
   sidebarCollapsed.value = false;
   activeSection.value = section;
   storeNavigationExpanded.value = true;
-  if (section === 'store-content') {
+  if (isDailyObjectsSection(section)) {
     activeContentSection.value = 'daily-objects';
     if (loadedDashboardAreas.has('daily-objects') && !dailyObjectsDirty.value) void refreshDashboardArea('daily-objects');
   }
@@ -2075,6 +2085,7 @@ const currentView = computed(() => {
     members: { eyebrow: 'MEMBERS / DIRECTORY', title: '会员列表' },
     settings: { eyebrow: 'SYSTEM / SETTINGS', title: '系统设置' },
     'store-content': { eyebrow: 'COMMERCE / DAILY OBJECTS', title: '日常之物' },
+    'store-products': { eyebrow: 'COMMERCE / PRODUCTS', title: '商品管理' },
     'store-settings': { eyebrow: 'COMMERCE / STORE', title: '商城开放' },
     logistics: { eyebrow: 'COMMERCE / LOGISTICS', title: '物流系统' },
     'system-health': { eyebrow: 'SYSTEM / HEALTH', title: '系统运行状态' },
@@ -2134,7 +2145,8 @@ const adminDestinations: AdminDestination[] = [
     ['life-card-views', '生命牌查看', '筛选生命牌的查看记录与使用情况。'],
   ] as const).map(([id, label, description]) => ({ id, label, description, group: '生命牌', keywords: 'life cards', section: id, module: id })),
   { id: 'settings', label: '系统设置', group: '系统管理', description: '管理维护公告、支持渠道与品牌图弹窗。', keywords: 'system settings support maintenance brand popup launch image', section: 'settings', module: 'settings' },
-  { id: 'daily-objects', label: '日常之物', group: '商城', description: '维护商城页面、商品内容和首页入口。', keywords: '商城 商品 store shop practice', section: 'store-content', module: 'practice' },
+  { id: 'daily-objects', label: '日常之物', group: '商城', description: '编辑商城页面文案、配图和首页入口。', keywords: '商城 store shop practice', section: 'store-content', module: 'practice' },
+  { id: 'store-products', label: '商品管理', group: '商城', description: '编辑商品名称、价格、图片、规格和详情。', keywords: '商城 商品 详情 store shop product', section: 'store-products', module: 'practice' },
   { id: 'store-settings', label: '商城开放', group: '商城', description: '独立控制商城是否对外营业，并查看目录入口联动规则。', keywords: 'store commerce shop settings', section: 'store-settings', module: 'settings' },
   { id: 'logistics', label: '物流系统', group: '商城', description: '登记运单并查询京东物流和顺丰速运。', keywords: '商城 京东 顺丰 发货 运单 shipping logistics', section: 'logistics', module: 'logistics' },
   { id: 'system-health', label: '系统运行状态', group: '系统管理', description: '查看数据库、对象存储和 Redis 缓存的检查结果。', keywords: 'system health readiness database redis', section: 'system-health', module: 'settings' },
@@ -3012,7 +3024,7 @@ function focusPracticeField(event: FocusEvent) {
   if (key && key !== activePracticeKey.value) activePracticeKey.value = key;
 }
 
-// 日常之物预览的当前高亮项：未开放页字段，或商品页 brand / header / note / product:<id>。
+// 日常之物预览的当前高亮项为页面字段或商品位置。
 const activeDailyKey = ref('');
 
 const dailyLandingPreviewKeys = new Set(['landing', 'her-days', 'article-title', 'article-image', 'article-action', 'everyday-explore']);
@@ -3022,12 +3034,21 @@ function dailyPreviewModeForKey(key: string): 'landing' | 'shop' {
 }
 
 function dailyFieldTarget(key: string) {
-  const holder = document.querySelector<HTMLElement>('[data-daily-field="' + key + '"]');
+  const holder = document.querySelector<HTMLElement>('[data-daily-field="' + CSS.escape(key) + '"]');
   if (!holder) return null;
   return holder.querySelector<HTMLElement>('input, textarea') || holder;
 }
 
 function pickDailyKey(key: string) {
+  if (key.startsWith('product:')) {
+    const index = Number(key.slice('product:'.length));
+    if (!dailyObjectsContent.value?.products[index]) return;
+    productIndex.value = index;
+    if (activeSection.value !== 'store-products') openStoreSection('store-products');
+  } else if (activeSection.value === 'store-products') {
+    openStoreSection('store-content');
+    setPracticeEntryTab('daily-objects', 'detail');
+  }
   activeDailyKey.value = key;
   dailyObjectsPreviewMode.value = dailyPreviewModeForKey(key);
   nextTick(() => {
@@ -4071,6 +4092,7 @@ function dashboardAreas(): DashboardArea[] {
     ];
   }
   if (section === 'store-content' && canAccessModule('practice')) return ['practice', 'daily-objects'];
+  if (section === 'store-products' && canAccessModule('practice')) return ['daily-objects'];
   if (section === 'practice' && canAccessModule('practice')) return ['practice'];
   if (section === 'content' && isJournalSection(content) && canAccessModule('journal')) return ['journal'];
   if (section === 'content' && canAccessModule('pages')) {
@@ -4260,6 +4282,7 @@ async function loadDashboard(areas = dashboardAreas(), requireSuccess = false) {
 async function refreshCurrentPage() {
   if (currentPageRefreshing.value || dashboardLoading.value) return;
   const location = { section: activeSection.value, contentSection: activeContentSection.value };
+  if (isDailyObjectsSection(location.section) && (dailyObjectsSaving.value || dailyObjectUploadingId.value)) return;
   const dailyHome = location.section === 'store-content' && practiceEntryTab('daily-objects') === 'home';
   if (isSettingsSection(location.section)
     && JSON.stringify(systemSettings.value) !== JSON.stringify(systemSettingsOriginal.value)
@@ -4267,8 +4290,8 @@ async function refreshCurrentPage() {
   if ((location.section === 'practice' || dailyHome) && canAccessModule('practice')
     && practiceContentDirty.value
     && !window.confirm('刷新会放弃尚未保存的实践文案修改，是否继续？')) return;
-  if (location.section === 'store-content' && !dailyHome && dailyObjectsDirty.value
-    && !window.confirm('刷新会放弃尚未保存的日常之物修改，是否继续？')) return;
+  if (isDailyObjectsSection(location.section) && !dailyHome && dailyObjectsDirty.value
+    && !window.confirm('刷新会放弃日常之物和商品尚未保存的修改，是否继续？')) return;
   if (location.section === 'life-cards' && lifeCardDraft.value
     && JSON.stringify(lifeCardDraft.value) !== JSON.stringify(lifeCards.value.find((card) => card.month === lifeCardDraft.value?.month && card.day === lifeCardDraft.value?.day))
     && !window.confirm('刷新会放弃尚未保存的生命牌修改，是否继续？')) return;
@@ -4276,7 +4299,7 @@ async function refreshCurrentPage() {
   const scrollY = window.scrollY;
   currentPageRefreshing.value = true;
   try {
-    if (location.section === 'store-content' && !dailyHome) {
+    if (isDailyObjectsSection(location.section) && !dailyHome) {
       await loadDailyObjectsContent(true);
     } else if (location.section === 'practice' || dailyHome) {
       await reloadPracticeContent(true);
@@ -4643,7 +4666,9 @@ async function loadDailyObjectsContent(discardLocal: boolean | Event = false, pr
     if (!isDailyObjectsContent(content)) throw new Error('日常之物配置格式无效');
     const [articlePreviewUrl, previewEntries] = await Promise.all([
       dailyObjectMediaPreviewUrl(content.articleImage, session),
-      Promise.all(content.products.map(async (product) => [product.id, await dailyObjectMediaPreviewUrl(product.image, session)] as const)),
+      Promise.all([...new Set(content.products.map(product => product.image))].map(
+        async (image) => [image, await dailyObjectMediaPreviewUrl(image, session)] as const,
+      )),
     ]);
     if (session !== sessionGeneration) return;
     if (session === sessionGeneration && (!dailyObjectsDirty.value || discardLocal === true)) {
@@ -4673,31 +4698,24 @@ async function dailyObjectMediaPreviewUrl(image: string, session: number) {
   }
 }
 
-function uploadDailyObjectImage(event: Event, targetId: string) {
+function uploadDailyObjectImage(event: Event, product?: DailyObjectsProduct) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = '';
   if (!file || !dailyObjectsContent.value || dailyObjectUploadingId.value) return;
-  const content = dailyObjectsContent.value;
-  const isArticleImage = targetId === 'article-image';
-  const product = isArticleImage ? null : content.products.find((item) => item.id === targetId);
-  if (!isArticleImage && !product) return;
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
     dailyObjectsError.value = '图片仅支持 JPG、PNG 或 WebP。';
     return;
   }
   dailyObjectsError.value = '';
-  requestImageCrop(file, isArticleImage ? '编辑日常文章配图' : '编辑日常商品图片', (croppedFile) => uploadDailyObjectImageFile(croppedFile, targetId));
+  requestImageCrop(file, product ? '编辑商品图片' : '编辑日常文章配图', (croppedFile) => uploadDailyObjectImageFile(croppedFile, product));
 }
 
-async function uploadDailyObjectImageFile(file: File, targetId: string) {
-  if (!dailyObjectsContent.value || dailyObjectUploadingId.value) return;
+async function uploadDailyObjectImageFile(file: File, product?: DailyObjectsProduct) {
   const content = dailyObjectsContent.value;
-  const isArticleImage = targetId === 'article-image';
-  const product = isArticleImage ? null : content.products.find((item) => item.id === targetId);
-  if (!isArticleImage && !product) return;
+  if (!content || dailyObjectUploadingId.value || (product && !content.products.includes(product))) return;
   const session = sessionGeneration;
-  dailyObjectUploadingId.value = targetId;
+  dailyObjectUploadingId.value = product ? 'product' : 'article-image';
   dailyObjectsError.value = '';
   try {
     const response = await apiFetch(`${apiBase}/content/media/upload-url`, {
@@ -4717,15 +4735,16 @@ async function uploadDailyObjectImageFile(file: File, targetId: string) {
     if (!previewResponse.ok) throw new Error(await responseMessage(previewResponse, '图片已上传，但无法生成预览'));
     const preview = await previewResponse.json();
     if (!isMediaViewTarget(preview)) throw new Error('服务器未返回有效的图片预览地址');
-    if (isArticleImage) {
+    if (content !== dailyObjectsContent.value) return;
+    if (product) {
+      product.image = target.objectKey;
+      dailyObjectPreviewUrls.value[target.objectKey] = preview.url;
+    } else {
       content.articleImage = target.objectKey;
       dailyObjectArticlePreviewUrl.value = preview.url;
-    } else if (product) {
-      product.image = target.objectKey;
-      dailyObjectPreviewUrls.value = { ...dailyObjectPreviewUrls.value, [product.id]: preview.url };
     }
     markDailyObjectsDirty();
-    dailyObjectsMessage.value = `${isArticleImage ? '日常文章配图' : '商品图片'}已上传，保存日常之物后生效。`;
+    dailyObjectsMessage.value = '图片已上传，请保存草稿。';
   } catch (caught) {
     if (session === sessionGeneration && loggedIn.value) dailyObjectsError.value = caught instanceof Error ? caught.message : '图片上传失败。';
   } finally {
@@ -4827,11 +4846,30 @@ function markDailyObjectsDirty() {
   dailyObjectsError.value = '';
 }
 
-function addDailyObjectsProduct() {
-  if (!dailyObjectsContent.value) return;
-  const id = `item-${String(Date.now()).slice(-8)}`;
-  dailyObjectsContent.value.products.push({ id, name: '新商品', english: 'OBJECT No. 03', image: '/assets/shop/shop-item-01.svg', price: '', priceLabel: '演示金额', description: '商品介绍待补充。', optionDetails: '', dailyUseDetails: '', deliveryDetails: '', enabled: false });
+async function addDailyObjectsProduct() {
+  const products = dailyObjectsContent.value?.products;
+  if (!products || products.length >= 50 || dailyObjectsSaving.value || dailyObjectsConflict.value) return;
+  let number = products.length + 1;
+  while (products.some(product => product.id === 'item-' + number)) number += 1;
+  products.push({
+    id: 'item-' + number,
+    name: '新商品',
+    english: 'OBJECT ' + number,
+    image: '/assets/shop/shop-item-01.svg',
+    price: '',
+    priceLabel: '',
+    description: '商品介绍待补充。',
+    optionDetails: '',
+    dailyUseDetails: '',
+    deliveryDetails: '',
+    enabled: false,
+  });
+  productIndex.value = products.length - 1;
   markDailyObjectsDirty();
+  await nextTick();
+  const nameInput = document.querySelector<HTMLInputElement>('#store-product-name');
+  nameInput?.focus();
+  nameInput?.select();
 }
 
 // 后台读回来的是「已发布内容 + draft 标记」，后端 DTO 只收可写字段，
@@ -4882,7 +4920,7 @@ function dailyObjectsPayload(content: DailyObjectsContent) {
 
 async function saveDailyObjectsContent() {
   const content = dailyObjectsContent.value;
-  if (!content || dailyObjectsSaving.value || dailyObjectsConflict.value) return;
+  if (!content || dailyObjectsSaving.value || dailyObjectsConflict.value || dailyObjectUploadingId.value) return;
   if (!isDailyObjectsImageReference(content.articleImage.trim())) {
     dailyObjectsError.value = '日常文章配图请上传图片，或填写 /assets/ 素材路径 / HTTPS 地址。';
     return;
@@ -4919,11 +4957,11 @@ async function saveDailyObjectsContent() {
 
 async function publishDailyObjectsContent() {
   const content = dailyObjectsContent.value;
-  if (!content || !isSuperAdmin.value || dailyObjectsDirty.value || dailyObjectsSaving.value || dailyObjectsConflict.value) {
+  if (!content || !isSuperAdmin.value || dailyObjectsDirty.value || dailyObjectsSaving.value || dailyObjectsConflict.value || dailyObjectUploadingId.value) {
     dailyObjectsError.value = dailyObjectsDirty.value ? '请先保存草稿，再发布。' : '';
     return;
   }
-  if (!window.confirm('确认发布日常之物？发布后小程序用户将立即看到新内容。')) return;
+  if (!window.confirm('确认发布日常之物和商品草稿？发布后小程序用户将看到最新内容。')) return;
   dailyObjectsSaving.value = true; dailyObjectsError.value = ''; dailyObjectsMessage.value = '';
   const session = sessionGeneration;
   try {
@@ -7375,6 +7413,7 @@ onBeforeUnmount(() => {
                 <button type="button" class="dashboard-tab" :class="{ active: isStoreSection(activeSection) }" :aria-label="sidebarCollapsed ? '商城' : undefined" :title="sidebarCollapsed ? '商城' : undefined" :aria-expanded="isStoreSection(activeSection) && storeNavigationExpanded && !sidebarCollapsed" aria-controls="store-navigation" @click.stop="openStoreNavigation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l1 12H4L5 8Zm4 1V7a3 3 0 0 1 6 0v2" /></svg><span>商城</span><svg class="nav-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></button>
                 <Transition name="subnav" @enter="enterSubnav" @after-enter="afterEnterSubnav" @leave="leaveSubnav" @after-leave="afterLeaveSubnav"><nav v-if="isStoreSection(activeSection) && storeNavigationExpanded && !sidebarCollapsed" id="store-navigation" class="dashboard-subnav" aria-label="商城子菜单">
                   <button v-if="canAccessModule('practice')" type="button" class="dashboard-subtab" :class="{ active: activeSection === 'store-content' }" :aria-current="activeSection === 'store-content' ? 'page' : undefined" @click="openStoreSection('store-content')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 9h10M7 13h6" /></svg><span>日常之物</span></button>
+                  <button v-if="canAccessModule('practice')" type="button" class="dashboard-subtab" :class="{ active: activeSection === 'store-products' }" :aria-current="activeSection === 'store-products' ? 'page' : undefined" @click="openStoreSection('store-products')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9M8 5.25l8 4.5" /></svg><span>商品管理</span></button>
                   <button v-if="canAccessModule('settings')" type="button" class="dashboard-subtab" :class="{ active: activeSection === 'store-settings' }" :aria-current="activeSection === 'store-settings' ? 'page' : undefined" @click="openStoreSection('store-settings')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8m-5.5-5a8 8 0 1 0 11 0" /></svg><span>商城开放</span></button>
                   <button v-if="canAccessModule('logistics')" type="button" class="dashboard-subtab" :class="{ active: activeSection === 'logistics' }" :aria-current="activeSection === 'logistics' ? 'page' : undefined" @click="openStoreSection('logistics')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h12v12H3zM15 9h4l3 4v4h-7" /><circle cx="7" cy="17" r="2" /><circle cx="18" cy="17" r="2" /></svg><span>物流系统</span></button>
                 </nav></Transition>
@@ -8441,19 +8480,18 @@ onBeforeUnmount(() => {
           </form>
         </div>
       </section>
-      <section v-if="activeSection === 'store-content' && canAccessModule('practice')" id="practice-daily-objects-content" class="content-area">
-        <div class="section-heading"><div><p class="eyebrow">PRACTICE / DAILY OBJECTS</p><h2>日常之物</h2></div></div>
-        <div class="practice-entry-tabs admin-segmented-tabs" role="tablist" :aria-label="`日常之物：首页入口或详情页`">
+      <section v-if="isDailyObjectsSection(activeSection) && canAccessModule('practice')" :id="activeSection === 'store-products' ? 'store-products-page' : 'practice-daily-objects-content'" class="content-area">
+        <div v-if="activeSection === 'store-content'" class="practice-entry-tabs admin-segmented-tabs" role="tablist" aria-label="日常之物：首页入口或详情页">
           <button type="button" role="tab" :class="{ active: practiceEntryTab('daily-objects') === 'home' }" :aria-selected="practiceEntryTab('daily-objects') === 'home'" @click="setPracticeEntryTab('daily-objects', 'home')">首页入口</button>
           <button type="button" role="tab" :class="{ active: practiceEntryTab('daily-objects') === 'detail' }" :aria-selected="practiceEntryTab('daily-objects') === 'detail'" @click="setPracticeEntryTab('daily-objects', 'detail')">详情页</button>
         </div>
-        <div v-if="!dailyObjectsContent" class="practice-empty"><p class="muted">日常之物设置尚未读取。</p><button class="quiet" :disabled="dashboardLoading" @click="loadDailyObjectsContent">重新读取</button></div>
+        <div v-if="!dailyObjectsContent" class="practice-empty"><p class="muted">{{ activeSection === 'store-products' ? '商品资料尚未读取。' : '日常之物设置尚未读取。' }}</p><button type="button" class="quiet" :disabled="dashboardLoading" @click="refreshDashboardArea('daily-objects')">重新读取</button></div>
         <div v-else-if="dailyObjectsContent" class="preview-layout has-preview">
           <aside class="preview-rail" aria-label="小程序日常之物预览">
-            <PracticePagePreview v-if="practiceEntryTab('daily-objects') === 'home' && practiceContent" :content="practiceContent" :active-key="activePracticeKey" @pick="pickPracticeKey" />
-            <DailyObjectsPreview v-else :content="dailyObjectsContent" :image-urls="dailyObjectPreviewUrls" :article-image-url="dailyObjectArticlePreviewUrl" :mode="dailyObjectsPreviewMode" :active-key="activeDailyKey" @pick="pickDailyKey" />
+            <PracticePagePreview v-if="activeSection === 'store-content' && practiceEntryTab('daily-objects') === 'home' && practiceContent" :content="practiceContent" :active-key="activePracticeKey" @pick="pickPracticeKey" />
+            <DailyObjectsPreview v-else :content="dailyObjectsContent" :image-urls="dailyObjectPreviewUrls" :article-image-url="dailyObjectArticlePreviewUrl" :mode="activeSection === 'store-products' ? 'shop' : dailyObjectsPreviewMode" :active-key="activeSection === 'store-products' && editedProduct ? 'product:' + productIndex : activeDailyKey" @pick="pickDailyKey" />
           </aside>
-          <form v-if="practiceEntryTab('daily-objects') === 'home' && practiceContent" class="practice-form" @submit.prevent="savePracticeContent" @focusin="focusPracticeField">
+          <form v-if="activeSection === 'store-content' && practiceEntryTab('daily-objects') === 'home' && practiceContent" class="practice-form" @submit.prevent="savePracticeContent" @focusin="focusPracticeField">
             <div class="practice-entry-toolbar">
               <p class="muted">这一页列出的入口卡片；删除后小程序实践页不再显示它。</p>
               <button type="button" class="quiet" :disabled="practiceContentSaving || practiceContentConflict || (practiceContent?.entries.length ?? 0) >= 100" @click="addPracticeEntry('daily-goods')">＋ 新增目录</button>
@@ -8466,12 +8504,13 @@ onBeforeUnmount(() => {
             <PracticeSaveBar :saved-at="practiceSavedAt" :has-draft="Boolean(practiceContent.draft)" :can-view="true" @view="publishedPreview = 'practice'" :dirty="practiceContentDirty" :conflict="practiceContentConflict" :saving="practiceContentSaving" label="日常之物 · 首页入口" :can-publish="isSuperAdmin && Boolean(practiceContent.draft)" @publish="publishPracticeContent" @reload="reloadPracticeContent" />
           </form>
           <form v-else class="practice-form daily-objects-form" @submit.prevent="saveDailyObjectsContent" @focusin="focusDailyField">
+          <template v-if="activeSection === 'store-content'">
           <section class="daily-shop-gate"><div><h3>开放设置</h3><p>「实践目录 → 日常之物」入口控制目录是否开启；「商城 → 商城开放」独立控制商城是否对外营业。两处都开启后才会展示商品。</p></div><button type="button" class="quiet" @click="openDailyObjectsEntrySettings">设置目录入口状态</button></section>
           <section class="observation-copy-group daily-landing-editor"><h3>未开放页</h3><p class="field-help full">目录入口或商城关闭时展示。文章标题、节选、配图与公众号链接未填写时，小程序会分别沿用首页人物故事中的对应内容。</p><div class="daily-objects-fields">
             <div class="daily-field" data-daily-field="landing"><label class="full">首屏标题<textarea v-model="dailyObjectsContent.landingTitle" rows="4" maxlength="500" @input="markDailyObjectsDirty"></textarea></label><label class="full">首屏说明<textarea v-model="dailyObjectsContent.landingIntro" rows="3" maxlength="500" @input="markDailyObjectsDirty"></textarea></label><label>开放状态<input v-model="dailyObjectsContent.landingStatus" maxlength="120" @input="markDailyObjectsDirty" /></label><label>品牌中文<input v-model="dailyObjectsContent.brandSubtitle" maxlength="80" @input="markDailyObjectsDirty" /></label></div>
             <div class="daily-field" data-daily-field="her-days"><label>栏目标题<input v-model="dailyObjectsContent.herDaysTitle" maxlength="80" @input="markDailyObjectsDirty" /></label><label>英文标识<input v-model="dailyObjectsContent.herDaysEnglish" maxlength="80" @input="markDailyObjectsDirty" /></label></div>
             <div class="daily-field" data-daily-field="article-title"><label>节选标签<input v-model="dailyObjectsContent.articleLabel" maxlength="80" @input="markDailyObjectsDirty" /></label><label>文章标题<input v-model="dailyObjectsContent.articleTitle" maxlength="200" @input="markDailyObjectsDirty" /></label><label class="full">文章节选<textarea v-model="dailyObjectsContent.articleExcerpt" rows="5" maxlength="1000" @input="markDailyObjectsDirty"></textarea></label></div>
-            <div class="daily-field daily-landing-image" data-daily-field="article-image"><div class="daily-image-field"><span class="daily-image-label">日常文章配图</span><img v-if="dailyObjectArticlePreviewUrl || dailyObjectsContent.articleImage.startsWith('https://') || dailyObjectsContent.articleImage.startsWith('/assets/')" class="daily-image-preview" :src="dailyObjectArticlePreviewUrl || dailyObjectsContent.articleImage" alt="日常文章配图预览" /><label class="daily-image-upload" :class="{ disabled: Boolean(dailyObjectUploadingId) || dailyObjectsSaving || dailyObjectsConflict }"><input type="file" accept="image/*" :disabled="Boolean(dailyObjectUploadingId) || dailyObjectsSaving || dailyObjectsConflict" @change="uploadDailyObjectImage($event, 'article-image')" /><span>{{ dailyObjectUploadingId === 'article-image' ? '上传中…' : '选择并上传图片' }}</span></label><small>未配置时回退首页人物故事配图。</small><input v-model="dailyObjectsContent.articleImage" aria-label="日常文章图片路径或对象键" maxlength="2048" placeholder="也可粘贴 /assets/ 路径或 HTTPS 地址" @input="markDailyObjectsDirty" /></div><div class="daily-image-metadata"><label>图片替代文字<input v-model="dailyObjectsContent.articleImageAlt" maxlength="120" @input="markDailyObjectsDirty" /></label><label>图片说明<input v-model="dailyObjectsContent.articleCaption" maxlength="300" @input="markDailyObjectsDirty" /></label></div></div>
+            <div class="daily-field daily-landing-image" data-daily-field="article-image"><div class="daily-image-field"><span class="daily-image-label">日常文章配图</span><img v-if="dailyObjectArticlePreviewUrl || dailyObjectsContent.articleImage.startsWith('https://') || dailyObjectsContent.articleImage.startsWith('/assets/')" class="daily-image-preview" :src="dailyObjectArticlePreviewUrl || dailyObjectsContent.articleImage" alt="日常文章配图预览" /><label class="daily-image-upload" :class="{ disabled: Boolean(dailyObjectUploadingId) || dailyObjectsSaving || dailyObjectsConflict }"><input type="file" accept="image/*" :disabled="Boolean(dailyObjectUploadingId) || dailyObjectsSaving || dailyObjectsConflict" @change="uploadDailyObjectImage($event)" /><span>{{ dailyObjectUploadingId === 'article-image' ? '上传中…' : '选择并上传图片' }}</span></label><small>未配置时回退首页人物故事配图。</small><input v-model="dailyObjectsContent.articleImage" aria-label="日常文章图片路径或对象键" maxlength="2048" placeholder="也可粘贴 /assets/ 路径或 HTTPS 地址" @input="markDailyObjectsDirty" /></div><div class="daily-image-metadata"><label>图片替代文字<input v-model="dailyObjectsContent.articleImageAlt" maxlength="120" @input="markDailyObjectsDirty" /></label><label>图片说明<input v-model="dailyObjectsContent.articleCaption" maxlength="300" @input="markDailyObjectsDirty" /></label></div></div>
             <div class="daily-field" data-daily-field="article-action"><label class="full">公众号文章链接<input v-model="dailyObjectsContent.officialArticleUrl" type="url" maxlength="2048" placeholder="https://mp.weixin.qq.com/s/..." @input="markDailyObjectsDirty" /></label><label class="full">阅读按钮文字<input v-model="dailyObjectsContent.officialArticleButton" maxlength="120" @input="markDailyObjectsDirty" /></label></div>
             <div class="daily-field" data-daily-field="everyday-explore"><label>探索标题<input v-model="dailyObjectsContent.everydayObjectsTitle" maxlength="80" @input="markDailyObjectsDirty" /></label><label>英文标识<input v-model="dailyObjectsContent.everydayObjectsEnglish" maxlength="80" @input="markDailyObjectsDirty" /></label><label class="full">探索说明<textarea v-model="dailyObjectsContent.everydayObjectsIntro" rows="3" maxlength="500" @input="markDailyObjectsDirty"></textarea></label></div>
           </div></section>
@@ -8481,30 +8520,55 @@ onBeforeUnmount(() => {
             <label class="full">页面说明<textarea v-model="dailyObjectsContent.intro" rows="3" maxlength="500" @input="markDailyObjectsDirty"></textarea></label></div>
             <div class="daily-field" data-daily-field="note"><label>预览说明<input v-model="dailyObjectsContent.previewNote" maxlength="300" @input="markDailyObjectsDirty" /></label><label>联系支持文字<input v-model="dailyObjectsContent.supportLabel" maxlength="120" @input="markDailyObjectsDirty" /></label></div>
           </div></section>
-          <section class="observation-copy-group"><div class="daily-products-heading"><h3>商品与详情</h3><button class="quiet" type="button" :disabled="dailyObjectsSaving || dailyObjectsConflict || dailyObjectsContent.products.length >= 50" @click="addDailyObjectsProduct">＋ 新增商品</button></div>
-            <article v-for="(product, index) in dailyObjectsContent.products" :key="product.id" :data-daily-field="`product:${product.id}`" class="daily-product-editor">
-              <div class="daily-product-editor-heading"><strong>{{ product.id }} · 商品 {{ String(index + 1).padStart(2, '0') }}</strong><label class="daily-product-enabled"><input v-model="product.enabled" type="checkbox" @change="markDailyObjectsDirty" />在商品页显示</label></div>
-              <div class="daily-objects-fields">
-                <label>商品编号<input v-model="product.id" maxlength="32" @input="markDailyObjectsDirty" /></label><label>中文名称<input v-model="product.name" maxlength="80" @input="markDailyObjectsDirty" /></label>
-                <label>英文标识<input v-model="product.english" maxlength="80" @input="markDailyObjectsDirty" /></label><label>价格<input v-model="product.price" maxlength="40" @input="markDailyObjectsDirty" /></label>
-                <label>价格说明<input v-model="product.priceLabel" maxlength="80" @input="markDailyObjectsDirty" /></label>
-                <div class="daily-image-field"><span class="daily-image-label">商品图片</span><img v-if="dailyObjectPreviewUrls[product.id] || product.image.startsWith('https://') || product.image.startsWith('/assets/')" class="daily-image-preview" :src="dailyObjectPreviewUrls[product.id] || product.image" alt="商品图片预览" /><label class="daily-image-upload" :class="{ disabled: Boolean(dailyObjectUploadingId) || dailyObjectsSaving || dailyObjectsConflict }"><input type="file" accept="image/*" :disabled="Boolean(dailyObjectUploadingId) || dailyObjectsSaving || dailyObjectsConflict" @change="uploadDailyObjectImage($event, product.id)" /><span>{{ dailyObjectUploadingId === product.id ? '上传中…' : '选择并上传图片' }}</span></label><small>支持常见图片格式，大小受服务器上传限制。</small><input v-model="product.image" aria-label="商品图片路径或对象键" maxlength="2048" placeholder="也可粘贴图片路径 / HTTPS 地址" @input="markDailyObjectsDirty" /></div>
-                <label class="full">商品详情说明<textarea v-model="product.description" rows="3" maxlength="1000" @input="markDailyObjectsDirty"></textarea></label>
-                <label class="full">选择规格与数量说明<textarea v-model="product.optionDetails" rows="2" maxlength="1000" @input="markDailyObjectsDirty"></textarea></label>
-                <label class="full">使用与日常说明<textarea v-model="product.dailyUseDetails" rows="2" maxlength="1000" @input="markDailyObjectsDirty"></textarea></label>
-                <label class="full">交付与售后说明<textarea v-model="product.deliveryDetails" rows="2" maxlength="1000" @input="markDailyObjectsDirty"></textarea></label>
+          </template>
+          <section v-else class="observation-copy-group" aria-label="选择和编辑商品">
+            <div class="daily-products-heading">
+              <div v-if="dailyObjectsContent.products.length" class="daily-product-picker">
+                <label for="store-product-select">选择商品</label>
+                <select id="store-product-select" v-model="productIndex" :disabled="dailyObjectsSaving || Boolean(dailyObjectUploadingId)">
+                  <option v-for="(product, index) in dailyObjectsContent.products" :key="index" :value="index">
+                    {{ product.name || '未命名商品' }} · {{ product.id }}{{ product.enabled ? '' : '（未显示）' }}
+                  </option>
+                </select>
               </div>
-            </article>
+              <button class="quiet" type="button" :disabled="dailyObjectsSaving || dailyObjectsConflict || Boolean(dailyObjectUploadingId) || dailyObjectsContent.products.length >= 50" @click="addDailyObjectsProduct">新增商品</button>
+            </div>
+            <p v-if="!editedProduct" class="muted">暂无商品，可以先新增一件。</p>
+            <fieldset v-else class="daily-product-editor" :data-daily-field="'product:' + productIndex" :disabled="dailyObjectsSaving || dailyObjectsConflict || Boolean(dailyObjectUploadingId)">
+              <div class="daily-product-editor-heading">
+                <h3>商品详情</h3>
+                <label class="daily-product-enabled"><input v-model="editedProduct.enabled" type="checkbox" @change="markDailyObjectsDirty" />在商品页显示</label>
+              </div>
+              <div class="daily-objects-fields">
+                <label>商品编号<input v-model="editedProduct.id" maxlength="32" pattern="[a-z0-9][a-z0-9\-]{1,31}" title="2–32 位小写字母、数字或短横线，首位须为字母或数字" required @input="markDailyObjectsDirty" /></label>
+                <label>商品名称<input id="store-product-name" v-model="editedProduct.name" maxlength="80" required @input="markDailyObjectsDirty" /></label>
+                <label>英文标识<input v-model="editedProduct.english" maxlength="80" required @input="markDailyObjectsDirty" /></label>
+                <label>价格<input v-model="editedProduct.price" maxlength="40" @input="markDailyObjectsDirty" /></label>
+                <label>价格说明<input v-model="editedProduct.priceLabel" maxlength="80" @input="markDailyObjectsDirty" /></label>
+                <div class="daily-image-field daily-product-image">
+                  <span class="daily-image-label">商品图片</span>
+                  <img v-if="editedProductImage" class="daily-image-preview" :src="editedProductImage" alt="商品图片预览" />
+                  <label class="daily-image-upload"><input type="file" accept="image/jpeg,image/png,image/webp" @change="uploadDailyObjectImage($event, editedProduct)" /><span>{{ dailyObjectUploadingId === 'product' ? '上传中…' : '选择并上传图片' }}</span></label>
+                  <small>支持 JPG、PNG 和 WebP。</small>
+                  <input v-model="editedProduct.image" aria-label="商品图片路径或对象键" maxlength="2048" required placeholder="也可粘贴商城素材路径或 HTTPS 地址" @input="markDailyObjectsDirty" />
+                </div>
+                <label class="full">商品详情说明<textarea v-model="editedProduct.description" rows="4" maxlength="1000" required @input="markDailyObjectsDirty"></textarea></label>
+                <label class="full">选择规格与数量说明<textarea v-model="editedProduct.optionDetails" rows="2" maxlength="1000" @input="markDailyObjectsDirty"></textarea></label>
+                <label class="full">使用与日常说明<textarea v-model="editedProduct.dailyUseDetails" rows="2" maxlength="1000" @input="markDailyObjectsDirty"></textarea></label>
+                <label class="full">交付与售后说明<textarea v-model="editedProduct.deliveryDetails" rows="2" maxlength="1000" @input="markDailyObjectsDirty"></textarea></label>
+              </div>
+            </fieldset>
           </section>
           <p v-if="dailyObjectsConflict" class="error full" role="alert">日常之物已被其他管理员更新。本地修改已保留，请重新读取后再保存。</p><p v-if="dailyObjectsDirty && !dailyObjectsSaving" class="muted" role="status">有未保存的修改。</p><p v-if="dailyObjectsError" class="error" role="alert">{{ dailyObjectsError }}</p><p v-if="dailyObjectsMessage" class="status-message" role="status">{{ dailyObjectsMessage }}</p>
           <PracticeSaveBar
             :dirty="dailyObjectsDirty"
             :conflict="dailyObjectsConflict"
-            :saving="dailyObjectsSaving"
-            label="日常之物 · 首屏与商品文案"
-            :can-publish="isSuperAdmin"
+            :saving="dailyObjectsSaving || Boolean(dailyObjectUploadingId)"
+            label="商品与日常之物页面共用一份草稿，发布时一起更新。"
+            :has-draft="dailyObjectsContent.draft"
+            :can-publish="isSuperAdmin && Boolean(dailyObjectsContent.draft)"
             @publish="publishDailyObjectsContent"
-            @reload="loadDailyObjectsContent"
+            @reload="refreshCurrentPage"
           />
           </form>
         </div>

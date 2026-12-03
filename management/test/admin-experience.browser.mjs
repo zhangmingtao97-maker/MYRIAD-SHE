@@ -262,6 +262,8 @@ try {
   const unknown = [];
   const errors = [];
   const requests = [];
+  daily.products[0].image = '/assets/shop/shop-item-01.svg';
+  let dailyDraft = daily;
   let failDaily = false;
   let fixtureOmitRealityStages = false;
   let savedPracticePayload = null;
@@ -376,7 +378,14 @@ try {
         }
         return send(practice);
       }
-      if (path === '/content/daily-objects/manage') return failDaily ? route.fulfill({ status: 500, json: { message: '测试：读取失败' } }) : send(daily);
+      if (path === '/content/daily-objects/manage') {
+        if (route.request().method() === 'PATCH') {
+          assert.equal(body.editVersion, dailyDraft.editVersion);
+          assert.equal(Object.hasOwn(body, 'draft'), false);
+          dailyDraft = { ...body, editVersion: body.editVersion + 1, draft: true };
+        }
+        return failDaily ? route.fulfill({ status: 500, json: { message: '测试：读取失败' } }) : send(dailyDraft);
+      }
       if (path === '/content/mine/manage') return send(mine);
       if (path === '/content/about/manage') return send(about);
       if (path === '/content/discussion/manage') return send({ draftContent: discussion, editVersion: 1, publishedVersion: 0, publishedAt: null, issueStatus: 'draft' });
@@ -569,7 +578,7 @@ try {
   const trigger = page.getByRole('button', { name: /快捷导航/ });
   await trigger.click();
   const menu = page.getByRole('dialog', { name: '快速前往' });
-  assert.equal(await menu.getByRole('option').count(), 33);
+  assert.equal(await menu.getByRole('option').count(), 34);
   assert.equal(await menu.getByRole('combobox').evaluate((el) => el === document.activeElement), true);
   await menu.getByRole('combobox').fill('no-such-page');
   await menu.getByText('没有找到相关页面').waitFor();
@@ -582,7 +591,7 @@ try {
   assert.equal(await trigger.evaluate((el) => el === document.activeElement), true);
   assert.equal(await page.evaluate(() => document.body.style.overflow), '');
 
-  const destinations = ['实践页面', '实践目录', '此刻观察', '共同实践', '日常之物', '期刊列表', '首页策展', '人物故事', '微声音', '本期讨论', '往期策展', '媒体库', '我的页面设置', '关于 MYRIAD SHE', '关于发布历史', '隐私政策', '用户协议', '历史版本', '会员列表', '一起谈谈内容', '一起谈谈权限', '用户举报', '观察记录管理', '隐私申请', '操作记录', '系统设置', '商城开放', '物流系统', '系统运行状态', '生命牌文案', '生命牌查看', '员工与权限'];
+  const destinations = ['实践页面', '实践目录', '此刻观察', '共同实践', '日常之物', '商品管理', '期刊列表', '首页策展', '人物故事', '微声音', '本期讨论', '往期策展', '媒体库', '我的页面设置', '关于 MYRIAD SHE', '关于发布历史', '隐私政策', '用户协议', '历史版本', '会员列表', '一起谈谈内容', '一起谈谈权限', '用户举报', '观察记录管理', '隐私申请', '操作记录', '系统设置', '商城开放', '物流系统', '系统运行状态', '生命牌文案', '生命牌查看', '员工与权限'];
   for (const label of destinations) {
     await navigate(label);
     await noOverflow(`desktop ${label}`);
@@ -1093,7 +1102,7 @@ try {
   assert.equal(await page.locator('.brand-popup-settings').count(), 0, 'store page must not render brand popup settings');
   assert.equal(await page.getByText('两处同时开启，用户才能看到商品', { exact: true }).count(), 1);
   const storeMenu = page.getByRole('navigation', { name: '商城子菜单' });
-  assert.deepEqual(await storeMenu.getByRole('button').allTextContents(), ['日常之物', '商城开放', '物流系统']);
+  assert.deepEqual(await storeMenu.getByRole('button').allTextContents(), ['日常之物', '商品管理', '商城开放', '物流系统']);
   await storeMenu.getByRole('button', { name: '物流系统', exact: true }).click();
   const logistics = page.locator('#store-logistics');
   await logistics.getByText('还没有运单记录。', { exact: true }).waitFor();
@@ -1340,12 +1349,43 @@ try {
   await refreshChoice(true);
   assert.equal(await dailyEntry.inputValue(), entryOriginal);
   await page.getByRole('tab', { name: '详情页', exact: true }).click();
+  await dailyInput.fill('商城页文案草稿');
+  assert.equal(await page.locator('#practice-daily-objects-content').getByLabel('商品详情说明').count(), 0);
+  await page.getByRole('navigation', { name: '商城子菜单' }).getByRole('button', { name: '商品管理' }).click();
+  const productsPage = page.locator('#store-products-page');
+  const productName = productsPage.getByLabel('商品名称', { exact: true });
+  const productImage = productsPage.getByAltText('商品图片预览', { exact: true });
+  await productImage.waitFor();
+  await productImage.evaluate(img => img.decode());
+  assert.equal(await productName.inputValue(), daily.products[0].name);
+  assert.equal(await productsPage.getByLabel('页面标题', { exact: true }).count(), 0);
+  await productsPage.getByLabel('商品详情说明').fill('新版记录本详情');
+  await productsPage.getByRole('button', { name: '新增商品' }).click();
+  assert.equal(await productName.evaluate(input => input === document.activeElement), true);
+  await productName.fill('日常帆布袋');
+  await productsPage.getByLabel('选择规格与数量说明').fill('自然白 / 单件');
+  assert.equal(await productsPage.getByLabel('在商品页显示').isChecked(), false);
+  const productSelect = productsPage.getByLabel('选择商品', { exact: true });
+  await productSelect.selectOption('0');
+  assert.equal(await productsPage.getByLabel('商品详情说明').inputValue(), '新版记录本详情');
+  await productsPage.locator('[data-preview-key="product:1"]').click();
+  assert.equal(await productName.inputValue(), '日常帆布袋');
+  await productsPage.getByRole('button', { name: '保存草稿', exact: true }).click();
+  await productsPage.getByText('日常之物已保存到云端。', { exact: true }).waitFor();
+  assert.equal(dailyDraft.title, '商城页文案草稿');
+  assert.equal(dailyDraft.products[1].optionDetails, '自然白 / 单件');
+  assert.equal(dailyDraft.products[1].enabled, false);
+  assert.equal(await productsPage.getByRole('button', { name: '发布到小程序' }).isEnabled(), true);
+  await page.screenshot({ path: resolve(output, 'admin-store-products-desktop.png'), animations: 'disabled' });
+  await navigate('日常之物');
+  assert.equal(await dailyInput.inputValue(), '商城页文案草稿');
 
   for (const width of [768, 375]) {
     await page.setViewportSize({ width, height: 900 });
     for (const label of destinations) {
       await navigate(label);
       await noOverflow(`${width}px ${label}`);
+      if (width === 375 && label === '商品管理') await page.screenshot({ path: resolve(output, 'admin-store-products-mobile.png'), animations: 'disabled', fullPage: true });
       if (label === '实践页面') assert.equal(await page.locator('#practice-content .practice-savebar').evaluate((el) => getComputedStyle(el).position), 'static', 'stacked editor save bar must not cover fields');
       if (label === '一起谈谈内容') {
         const responsiveDiscussion = page.locator('#discussion-contributions');
@@ -1455,13 +1495,14 @@ try {
       || (request.method === 'POST' && request.path === '/admin/discussion-restrictions')
       || (request.method === 'PUT' && request.path === '/content/practice-copy/manage')
       || (request.method === 'PATCH' && request.path === '/content/practice/manage')
+      || (request.method === 'PATCH' && request.path === '/content/daily-objects/manage')
       || (request.method === 'PATCH' && request.path === '/content/issues/issue-1')
       || (request.method === 'PATCH' && /^\/content\/issues\/(issue-1|issue-2)\/lifecycle$/.test(request.path))
       || (request.method === 'DELETE' && request.path === '/content/issues/issue-1')),
     true,
     'navigation and draft tests must not persist unrelated data',
   );
-  console.log('PASS: 33 authorized destinations, store navigation and shipment registration/editing/filtering, legacy practice API normalization, issue required-field validation and editable edition copy, read-only health checks and dependency failure recovery, discussion content/restriction views, aggregate summary counts, 3 responsive viewport sizes, notification interactions, editor drafts, refresh confirmation/failure, dialogs/focus/scroll, command search/keyboard/permissions, sidebar persistence and reduced motion.');
+  console.log('PASS: 34 authorized destinations, product editing and shared shop draft, store navigation and shipment registration/editing/filtering, legacy practice API normalization, issue required-field validation and editable edition copy, read-only health checks and dependency failure recovery, discussion content/restriction views, aggregate summary counts, 3 responsive viewport sizes, notification interactions, editor drafts, refresh confirmation/failure, dialogs/focus/scroll, command search/keyboard/permissions, sidebar persistence and reduced motion.');
 } finally {
   await browser?.close();
   await server.close();
