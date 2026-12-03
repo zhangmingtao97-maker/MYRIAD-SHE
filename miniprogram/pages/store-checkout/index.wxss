@@ -1,0 +1,6 @@
+@import "../../styles/store-flow.wxss";
+.store-address { color: #52372e; margin-bottom: 8rpx; }
+.store-stepper { display: flex; align-items: center; gap: 16rpx; }
+.store-stepper button { margin: 0; padding: 0 16rpx; min-width: 88rpx; min-height: 88rpx; line-height: 88rpx; background: #eee3d6; color: #663124; }
+.store-stepper button[disabled] { opacity: .5; }
+.store-total { border-top: 1rpx solid #dfd0bf; padding-top: 18rpx; font-weight: 600; }

@@ -5,6 +5,7 @@ import './admin-styles';
 import LegalDocumentManager from './components/LegalDocumentManager.vue';
 import SystemHealth from './components/SystemHealth.vue';
 import StoreLogistics from './components/StoreLogistics.vue';
+import StoreSales from './components/StoreSales.vue';
 import EditorialWorkspace, { type WorkspaceMetric, type WorkspaceTask } from './components/EditorialWorkspace.vue';
 import MemberDetailDialog from './components/MemberDetailDialog.vue';
 import type { Member, MemberAddress, MemberDetail } from './member-profile';
@@ -987,6 +988,7 @@ const adminModules = [
   { id: 'life-cards', label: '生命牌文案', description: '生命牌文案的查看、导入与逐日编辑' },
   { id: 'life-card-views', label: '生命牌查看记录', description: '小程序生命牌查看记录' },
   { id: 'logistics', label: '商城物流', description: '登记、查询和更新京东与顺丰运单' },
+  { id: 'store-sales', label: '商城库存与订单', description: '维护商品售价、库存，查询商城订单' },
   { id: 'settings', label: '系统设置', description: '业务设置只读与数据库迁移状态' },
 ] as const;
 type AdminModuleId = typeof adminModules[number]['id'];
@@ -1575,6 +1577,7 @@ const auditActionDefinitions: Record<string, AuditActionDefinition> = {
   'store.shipment.created': { label: '登记了运单', category: '商城物流' },
   'store.shipment.updated': { label: '更新了运单', category: '商城物流' },
   'store.carrier.updated': { label: '更新了承运商接口配置', category: '商城物流' },
+  'store.inventory.updated': { label: '更新了商品售价与库存', category: '商城物流' },
 };
 const auditCategoryOrder: AuditCategory[] = ['内容发布', '讨论管理', '会员操作', '观察记录', '账户与权限', '隐私与安全', '商城物流', '系统设置'];
 const auditActionGroups = auditCategoryOrder.map((category) => ({
@@ -1587,6 +1590,7 @@ const auditActionGroups = auditCategoryOrder.map((category) => ({
 const auditResourceLabels: Record<string, string> = {
   store_shipment: '物流运单',
   store_carrier: '承运商接口',
+  store_product: '商品售价与库存',
   about_content: '关于页面',
   admin_account: '管理员账号',
   admin_accounts: '管理员账号列表',
@@ -1646,7 +1650,7 @@ type DashboardSection = 'overview' | 'practice' | 'content' | 'observations' | '
 type PageSection = 'mine' | 'privacy-policy' | 'user-agreement' | 'legal-history' | 'privacy-page' | 'about-history';
 type PracticeSection = 'practice' | 'practice-directory' | 'observation' | 'shared-practice' | 'daily-objects';
 type ContentSection = JournalSection | PageSection | PracticeSection | 'media';
-const dashboardSectionKeys = new Set<DashboardSection>(['overview', 'practice', 'content', 'observations', 'contributions', 'discussion-restrictions', 'discussion-reports', 'privacy', 'audit', 'members', 'settings', 'store-content', 'store-products', 'store-settings', 'logistics', 'system-health', 'employees', 'life-cards', 'life-card-views']);
+const dashboardSectionKeys = new Set<DashboardSection>(['overview', 'practice', 'content', 'observations', 'contributions', 'discussion-restrictions', 'discussion-reports', 'privacy', 'audit', 'members', 'settings', 'store-content', 'store-products', 'store-inventory', 'store-orders', 'store-settings', 'logistics', 'system-health', 'employees', 'life-cards', 'life-card-views']);
 const contentSectionKeys = new Set<ContentSection>(['practice', 'practice-directory', 'observation', 'shared-practice', 'daily-objects', 'privacy-page', 'about-history', 'privacy-policy', 'user-agreement', 'legal-history', 'media', 'mine', 'journal-list', 'journal-home', 'journal-story', 'journal-audio', 'journal-discussion', 'journal-archive']);
 const journalSections: JournalSection[] = ['journal-list', 'journal-home', 'journal-story', 'journal-audio', 'journal-discussion', 'journal-archive'];
 const pageSections: PageSection[] = ['mine', 'privacy-policy', 'user-agreement', 'legal-history', 'privacy-page', 'about-history'];
@@ -1654,8 +1658,8 @@ const practiceSections: PracticeSection[] = ['practice', 'practice-directory', '
 const operationsSections = ['contributions', 'discussion-restrictions', 'discussion-reports', 'observations', 'privacy', 'audit'] as const;
 const settingsSections = ['settings', 'store-settings'] as const;
 const systemSections = ['settings', 'system-health', 'employees'] as const;
-const storeSections = ['store-content', 'store-products', 'store-settings', 'logistics'] as const;
-const storeModules = { 'store-content': 'practice', 'store-products': 'practice', 'store-settings': 'settings', logistics: 'logistics' } as const;
+const storeSections = ['store-content', 'store-products', 'store-inventory', 'store-orders', 'store-settings', 'logistics'] as const;
+const storeModules = { 'store-content': 'practice', 'store-products': 'practice', 'store-inventory': 'store-sales', 'store-orders': 'store-sales', 'store-settings': 'settings', logistics: 'logistics' } as const;
 type StoreSection = typeof storeSections[number];
 const lifeCardSections = ['life-cards', 'life-card-views'] as const;
 type OperationsSection = typeof operationsSections[number];
@@ -1725,6 +1729,7 @@ const staffLandingCandidates: Array<{ section: DashboardSection; contentSection:
   { section: 'members', contentSection: 'practice', module: 'members' },
   { section: 'settings', contentSection: 'practice', module: 'settings' },
   { section: 'logistics', contentSection: 'practice', module: 'logistics' },
+  { section: 'store-inventory', contentSection: 'practice', module: 'store-sales' },
   { section: 'system-health', contentSection: 'practice', module: 'settings' },
   { section: 'life-cards', contentSection: 'practice', module: 'life-cards' },
   { section: 'life-card-views', contentSection: 'practice', module: 'life-card-views' },
@@ -1800,6 +1805,7 @@ const systemNavigationExpanded = ref(isSystemSection(initialDashboardLocation.se
 const lifeCardNavigationExpanded = ref(isLifeCardSection(initialDashboardLocation.section));
 const storeNavigationExpanded = ref(isStoreSection(initialDashboardLocation.section));
 const storeLogistics = ref<InstanceType<typeof StoreLogistics> | null>(null);
+const storeSales = ref<InstanceType<typeof StoreSales> | null>(null);
 const canAccessStore = computed(() => storeSections.some(section => canAccessModule(storeModules[section])));
 
 function openStoreSection(section: StoreSection) {
@@ -2086,6 +2092,8 @@ const currentView = computed(() => {
     settings: { eyebrow: 'SYSTEM / SETTINGS', title: '系统设置' },
     'store-content': { eyebrow: 'COMMERCE / DAILY OBJECTS', title: '日常之物' },
     'store-products': { eyebrow: 'COMMERCE / PRODUCTS', title: '商品管理' },
+    'store-inventory': { eyebrow: 'COMMERCE / INVENTORY', title: '售价与库存' },
+    'store-orders': { eyebrow: 'COMMERCE / ORDERS', title: '订单管理' },
     'store-settings': { eyebrow: 'COMMERCE / STORE', title: '商城开放' },
     logistics: { eyebrow: 'COMMERCE / LOGISTICS', title: '物流系统' },
     'system-health': { eyebrow: 'SYSTEM / HEALTH', title: '系统运行状态' },
@@ -2147,6 +2155,8 @@ const adminDestinations: AdminDestination[] = [
   { id: 'settings', label: '系统设置', group: '系统管理', description: '管理维护公告、支持渠道与品牌图弹窗。', keywords: 'system settings support maintenance brand popup launch image', section: 'settings', module: 'settings' },
   { id: 'daily-objects', label: '日常之物', group: '商城', description: '编辑商城页面文案、配图和首页入口。', keywords: '商城 store shop practice', section: 'store-content', module: 'practice' },
   { id: 'store-products', label: '商品管理', group: '商城', description: '编辑商品名称、价格、图片、规格和详情。', keywords: '商城 商品 详情 store shop product', section: 'store-products', module: 'practice' },
+  { id: 'store-inventory', label: '售价与库存', group: '商城', description: '为已发布商品设置成交价并查看可售库存。', keywords: '售价 库存 商品 inventory stock price', section: 'store-inventory', module: 'store-sales' },
+  { id: 'store-orders', label: '订单管理', group: '商城', description: '查询订单号、金额和订单状态。', keywords: '订单 交易 order', section: 'store-orders', module: 'store-sales' },
   { id: 'store-settings', label: '商城开放', group: '商城', description: '独立控制商城是否对外营业，并查看目录入口联动规则。', keywords: 'store commerce shop settings', section: 'store-settings', module: 'settings' },
   { id: 'logistics', label: '物流系统', group: '商城', description: '登记运单并查询京东物流和顺丰速运。', keywords: '商城 京东 顺丰 发货 运单 shipping logistics', section: 'logistics', module: 'logistics' },
   { id: 'system-health', label: '系统运行状态', group: '系统管理', description: '查看数据库、对象存储和 Redis 缓存的检查结果。', keywords: 'system health readiness database redis', section: 'system-health', module: 'settings' },
@@ -4303,6 +4313,8 @@ async function refreshCurrentPage() {
       await loadDailyObjectsContent(true);
     } else if (location.section === 'practice' || dailyHome) {
       await reloadPracticeContent(true);
+    } else if (location.section === 'store-inventory' || location.section === 'store-orders') {
+      await storeSales.value?.reload();
     } else if (location.section === 'logistics') {
       await storeLogistics.value?.reload();
     } else if (location.section === 'overview') {
@@ -7414,6 +7426,8 @@ onBeforeUnmount(() => {
                 <Transition name="subnav" @enter="enterSubnav" @after-enter="afterEnterSubnav" @leave="leaveSubnav" @after-leave="afterLeaveSubnav"><nav v-if="isStoreSection(activeSection) && storeNavigationExpanded && !sidebarCollapsed" id="store-navigation" class="dashboard-subnav" aria-label="商城子菜单">
                   <button v-if="canAccessModule('practice')" type="button" class="dashboard-subtab" :class="{ active: activeSection === 'store-content' }" :aria-current="activeSection === 'store-content' ? 'page' : undefined" @click="openStoreSection('store-content')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 9h10M7 13h6" /></svg><span>日常之物</span></button>
                   <button v-if="canAccessModule('practice')" type="button" class="dashboard-subtab" :class="{ active: activeSection === 'store-products' }" :aria-current="activeSection === 'store-products' ? 'page' : undefined" @click="openStoreSection('store-products')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9M8 5.25l8 4.5" /></svg><span>商品管理</span></button>
+                  <button v-if="canAccessModule('store-sales')" type="button" class="dashboard-subtab" :class="{ active: activeSection === 'store-inventory' }" :aria-current="activeSection === 'store-inventory' ? 'page' : undefined" @click="openStoreSection('store-inventory')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v15H3zM3 10h18M8 15h8" /></svg><span>售价与库存</span></button>
+                  <button v-if="canAccessModule('store-sales')" type="button" class="dashboard-subtab" :class="{ active: activeSection === 'store-orders' }" :aria-current="activeSection === 'store-orders' ? 'page' : undefined" @click="openStoreSection('store-orders')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-3-2-3 2-3-2-3 2V4zM9 8h6m-6 4h6" /></svg><span>订单管理</span></button>
                   <button v-if="canAccessModule('settings')" type="button" class="dashboard-subtab" :class="{ active: activeSection === 'store-settings' }" :aria-current="activeSection === 'store-settings' ? 'page' : undefined" @click="openStoreSection('store-settings')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8m-5.5-5a8 8 0 1 0 11 0" /></svg><span>商城开放</span></button>
                   <button v-if="canAccessModule('logistics')" type="button" class="dashboard-subtab" :class="{ active: activeSection === 'logistics' }" :aria-current="activeSection === 'logistics' ? 'page' : undefined" @click="openStoreSection('logistics')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h12v12H3zM15 9h4l3 4v4h-7" /><circle cx="7" cy="17" r="2" /><circle cx="18" cy="17" r="2" /></svg><span>物流系统</span></button>
                 </nav></Transition>
@@ -9195,6 +9209,8 @@ onBeforeUnmount(() => {
   </div>
 </section>
 
+      <StoreSales v-if="(activeSection === 'store-inventory' || activeSection === 'store-orders') && canAccessModule('store-sales')"
+        :key="activeSection" ref="storeSales" :mode="activeSection === 'store-inventory' ? 'inventory' : 'orders'" :request="requestStoreShipment" />
       <StoreLogistics v-if="activeSection === 'logistics' && canAccessModule('logistics')" ref="storeLogistics" :request="requestStoreShipment" :can-configure-carriers="isSuperAdmin" />
       <SystemHealth
         v-if="activeSection === 'system-health' && canAccessModule('settings')"

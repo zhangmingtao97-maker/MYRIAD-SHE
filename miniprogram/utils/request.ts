@@ -2,6 +2,8 @@ import { ApiRequestError, apiErrorFromResponse } from './api-error';
 
 const app = getApp<IAppOption>();
 const maxAccessTokenLength = 16_384;
+type RequestOptions = Omit<WechatMiniprogram.RequestOption, 'url' | 'method'>
+  & { method?: WechatMiniprogram.RequestOption['method'] | 'PATCH' };
 
 export { ApiRequestError } from './api-error';
 
@@ -16,12 +18,12 @@ export function apiErrorMessage(error: unknown, fallback: string) {
   return fallback;
 }
 
-export function request<T>(path: string, options: WechatMiniprogram.RequestOption = {}, expectedUserId?: string) {
+export function request<T>(path: string, options: RequestOptions = {}, expectedUserId?: string) {
   const requiresLogin = path.startsWith('/observations') || path.startsWith('/me/') || path.startsWith('/discussion/contributions') || path.startsWith('/discussion/reports');
   return send<T>(path, options, requiresLogin, expectedUserId);
 }
 
-async function send<T>(path: string, options: WechatMiniprogram.RequestOption, requiresLogin: boolean, expectedUserId?: string, retry?: { rejectedToken: string; generation: number }): Promise<T> {
+async function send<T>(path: string, options: RequestOptions, requiresLogin: boolean, expectedUserId?: string, retry?: { rejectedToken: string; generation: number }): Promise<T> {
   const requestGeneration = retry?.generation ?? app.globalData.authGeneration;
   if (requiresLogin) {
     const rejectedToken = retry?.rejectedToken;
@@ -64,6 +66,7 @@ async function send<T>(path: string, options: WechatMiniprogram.RequestOption, r
     try {
       task = wx.request({
         ...options,
+        method: options.method as WechatMiniprogram.RequestOption['method'],
         url: `${app.globalData.apiBaseUrl}${path}`,
         timeout: timeoutMs,
         // Keep production requests compatible with older WeChat base libs.

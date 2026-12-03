@@ -1,0 +1,10 @@
+.store-flow { min-height: 100vh; box-sizing: border-box; padding: 24rpx 28rpx max(32rpx, env(safe-area-inset-bottom)); background: #f5f0e8; color: #52372e; font-size: 28rpx; }
+.store-panel { display: flex; flex-direction: column; gap: 18rpx; margin-bottom: 20rpx; padding: 24rpx; border: 1rpx solid #dfd0bf; border-radius: 16rpx; background: #fffdf9; }
+.store-heading { font-size: 32rpx; font-weight: 600; overflow-wrap: anywhere; }
+.store-line { display: flex; align-items: center; justify-content: space-between; gap: 18rpx; }
+.store-muted { color: #6e594a; font-size: 25rpx; line-height: 1.6; overflow-wrap: anywhere; }
+.store-error { color: #8d3025; margin: 16rpx 0; overflow-wrap: anywhere; }
+.store-primary, .store-link { box-sizing: border-box; min-height: 88rpx; font-size: 28rpx; }
+.store-primary { margin: 20rpx 0 12rpx; color: #fffdf9; background: #663124; }
+.store-link { margin: 0; color: #663124; background: transparent; }
+.store-primary[disabled], .store-link[disabled] { opacity: .65; }

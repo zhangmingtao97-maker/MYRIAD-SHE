@@ -1,0 +1,13 @@
+<view class="store-flow">
+  <view wx:if="{{error}}" class="store-error" role="alert">{{error}}</view>
+  <view wx:if="{{!orders.length && loaded && !loading}}" class="store-panel">暂无订单。</view>
+  <view wx:for="{{orders}}" wx:key="id" class="store-panel">
+    <view class="store-line"><view class="store-heading">{{item.productName}}</view><text>{{item.statusLabel}}</text></view>
+    <view class="store-muted">{{item.orderNumber}} · {{item.createdText}}</view>
+    <view class="store-line"><text>{{item.quantity}} 件</text><text>{{item.total}}</text></view>
+    <button wx:if="{{item.status === 'pending_payment'}}" class="store-link" data-id="{{item.id}}" disabled="{{!!cancelling || loading}}" bindtap="cancel">取消订单</button>
+  </view>
+  <button wx:if="{{!loaded && error}}" class="store-link" disabled="{{loading}}" bindtap="load">重新读取</button>
+  <button wx:if="{{hasMore}}" class="store-link" disabled="{{loading || !!cancelling}}" bindtap="loadMore">加载更多订单</button>
+  <view wx:if="{{loading}}" class="store-muted">正在读取订单…</view>
+</view>

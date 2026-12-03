@@ -36,6 +36,7 @@ Page({
     error: '',
     accessAvailable: false,
     shopOpen: false,
+    checkoutEnabled: false,
     brandPopup: null as BrandPopupConfig | null,
   },
   requestGeneration: 0,
@@ -100,6 +101,7 @@ Page({
         error: '',
         accessAvailable: true,
         shopOpen,
+        checkoutEnabled: status.checkoutEnabled === true && shopOpen,
         content: shop,
         products: shopOpen ? shop.products.filter((product) => product.enabled) : [],
         articleTitle,
@@ -135,7 +137,7 @@ Page({
     }
     runtime.openOfficialAccountArticle({ url, fail: () => wx.showToast({ title: '暂时无法打开公众号文章', icon: 'none' }) });
   },
-  handleBag() { wx.navigateTo({ url: '/pages/daily-bag/index' }); },
+  openOrders() { wx.navigateTo({ url: '/pages/store-orders/index' }); },
   handleSupport() { wx.navigateTo({ url: '/pages/contact-support/index' }); },
   openProduct(event: WechatMiniprogram.CustomEvent) {
     const id = String(event.currentTarget.dataset.id || '');

@@ -6,7 +6,7 @@ import { enableShareMenu, shareCard, shareTimelineCard } from '../../utils/share
 const tabs = ['/pages/home/index', '/pages/practice/index', '/pages/mine/index'];
 
 Page({
-  data: { statusBarHeight: 0, imageHeight: 375, product: null as DailyObjectsContent['products'][number] | null, brandName: 'Hitherbreath', brandSubtitle: '此刻归安', supportLabel: '联系支持', openSection: '', loading: true, error: '', accessAvailable: false },
+  data: { statusBarHeight: 0, imageHeight: 375, product: null as DailyObjectsContent['products'][number] | null, brandName: 'Hitherbreath', brandSubtitle: '此刻归安', supportLabel: '联系支持', openSection: '', loading: true, error: '', accessAvailable: false, canBuy: false, soldOut: false },
   productId: '',
   requestGeneration: 0,
   onLoad(query: Record<string, string | undefined>) {
@@ -26,7 +26,7 @@ Page({
   },
   async loadPreviewAccess() {
     const generation = ++this.requestGeneration;
-    this.setData({ loading: true, error: '' });
+    this.setData({ loading: true, error: '', canBuy: false });
     try {
       const [data, status] = await Promise.all([
         request<PracticeContent>('/content/practice'),
@@ -42,10 +42,12 @@ Page({
       if (!isDailyObjectsContent(shop)) throw new Error('日常之物内容格式无效');
       const product = shop.products.find((item) => item.id === this.productId && item.enabled);
       if (!product) throw new Error('该商品已下架或不存在');
-      this.setData({ loading: false, error: '', accessAvailable: true, product, brandName: shop.brandName, brandSubtitle: shop.brandSubtitle, supportLabel: shop.supportLabel });
+      const saleConfigured = status.checkoutEnabled === true && product.salePriceCents !== undefined;
+      this.setData({ loading: false, error: '', accessAvailable: true, product, brandName: shop.brandName, brandSubtitle: shop.brandSubtitle, supportLabel: shop.supportLabel,
+        canBuy: saleConfigured && product.inStock === true, soldOut: saleConfigured && product.inStock === false });
     } catch (caught) {
       if (generation !== this.requestGeneration) return;
-      this.setData({ loading: false, error: apiErrorMessage(caught, '日常之物暂未开放') });
+      this.setData({ loading: false, accessAvailable: false, product: null, error: apiErrorMessage(caught, '日常之物暂未开放') });
     }
   },
   handleBack() {
@@ -59,8 +61,9 @@ Page({
     const section = String(event.currentTarget.dataset.section || '');
     this.setData({ openSection: this.data.openSection === section ? '' : section });
   },
-  addToBag() { wx.navigateTo({ url: '/pages/daily-bag/index' }); },
-  buyProduct() { wx.showToast({ title: '购买入口待开放', icon: 'none' }); },
+  buyProduct() {
+    if (this.data.canBuy && this.data.product) wx.navigateTo({ url: '/pages/store-checkout/index?productId=' + encodeURIComponent(this.data.product.id) });
+  },
   switchTab(event: WechatMiniprogram.CustomEvent) {
     const url = tabs[Number(event.currentTarget.dataset.index)];
     if (url) wx.switchTab({ url });

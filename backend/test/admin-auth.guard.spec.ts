@@ -157,6 +157,17 @@ test('store logistics is separately granted and honors the write route', async (
   await assert.rejects(deletion.guard.canActivate(deletion.context), ForbiddenException);
 });
 
+test('store sales permissions are independent from logistics and practice editing', async () => {
+  for (const [path, method] of [
+    ['/api/admin/store/orders', 'GET'], ['/api/admin/store/inventory', 'GET'], ['/api/admin/store/inventory/01', 'PATCH'],
+  ]) {
+    const granted = guardFor('content_editor', path, method, false, ['store-sales']);
+    assert.equal(await granted.guard.canActivate(granted.context), true);
+    const denied = guardFor('content_editor', path, method, false, ['logistics', 'practice']);
+    await assert.rejects(denied.guard.canActivate(denied.context), ForbiddenException);
+  }
+});
+
 test('super admins keep super-only routes but respect module grants', async () => {
   const guard = guardFor('super_admin', '/api/admin/employees', 'GET', false, []);
   assert.equal(await guard.guard.canActivate(guard.context), true);

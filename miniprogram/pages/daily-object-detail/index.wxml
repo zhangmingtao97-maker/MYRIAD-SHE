@@ -21,9 +21,9 @@
         <view class="detail-accordion" role="button" tabindex="0" aria-expanded="{{openSection === 'delivery'}}" bindtap="toggleSection" data-section="delivery"><view>交付与售后说明</view><text>{{openSection === 'delivery' ? '−' : '+'}}</text></view>
         <view wx:if="{{openSection === 'delivery'}}" class="detail-accordion-copy">{{product.deliveryDetails || '交付与售后信息待补充。'}}</view>
       </view>
-      <view class="detail-actions"><view class="detail-button detail-button-secondary" role="button" tabindex="0" bindtap="addToBag">加入购物袋</view><view class="detail-button detail-button-primary" role="button" tabindex="0" bindtap="buyProduct">购买<text>→</text></view></view>
+      <view wx:if="{{canBuy}}" class="detail-actions"><button class="detail-button detail-button-primary" bindtap="buyProduct">立即购买<text>→</text></button></view>
       <view class="detail-support" role="button" aria-label="关于{{product.name}}，{{supportLabel}}" tabindex="0" bindtap="handleSupport">关于{{product.name}}，{{supportLabel}} →</view>
-      <view class="detail-note">商店样式预览 · 商品资料与金额均为示意</view>
+      <view wx:if="{{!canBuy}}" class="detail-note">{{soldOut ? '当前无货' : '暂未开放购买'}}</view>
     </view>
   </scroll-view>
 

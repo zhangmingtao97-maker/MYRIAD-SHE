@@ -30,8 +30,9 @@ try {
     { id: 'audit-2', actorType: 'admin', actorId: 'admin-001', action: 'discussion_restriction.created', resourceType: 'discussion_user_restriction', resourceId: 'restriction-001', metadata: { userId: 'user-002', reason: '测试原因' }, createdAt: '2026-11-04T02:10:00Z' },
     { id: 'audit-3', actorType: 'user', actorId: 'user-003', action: 'privacy.deletion.requested', resourceType: 'privacy_request', resourceId: 'privacy-001', metadata: null, createdAt: '2026-11-04T01:00:00Z' },
   ];
-  const permissions = ['journal', 'practice', 'pages', 'media', 'contributions', 'discussion-reports', 'observations', 'privacy', 'members', 'audit', 'life-cards', 'life-card-views', 'logistics', 'settings'];
+  const permissions = ['journal', 'practice', 'pages', 'media', 'contributions', 'discussion-reports', 'observations', 'privacy', 'members', 'audit', 'life-cards', 'life-card-views', 'logistics', 'store-sales', 'settings'];
   const shipments = [];
+  let inventoryRow = { productId: 'notebook', name: '随身记录本', published: true, unitPriceCents: null, stockOnHand: 0, enabled: false, reserved: 0, version: 0 };
   const carrierSettings = Object.fromEntries(['jd', 'sf'].map(carrier => [carrier, {
     carrier, enabled: false, version: 1, fields: {}, savedCredentials: [],
   }]));
@@ -283,6 +284,13 @@ try {
       requests.push({ path, method: route.request().method(), query: url.search, body });
       const send = (json) => route.fulfill({ json });
       if (path === '/admin/me') return send({ id: 'test-admin', username: 'editor', displayName: 'Test Editor', role, permissions: modules });
+      if (path === '/admin/store/inventory') return send({ checkoutEnabled: false, items: [inventoryRow] });
+      if (path === '/admin/store/inventory/notebook' && route.request().method() === 'PATCH') {
+        assert.equal(body.version, inventoryRow.version);
+        inventoryRow = { ...inventoryRow, ...body, version: inventoryRow.version + 1 };
+        return send(inventoryRow);
+      }
+      if (path === '/admin/store/orders') return send({ items: [], total: 0, offset: 0, limit: 20 });
       if (path === '/admin/store-carriers') return send({ items: Object.values(carrierSettings) });
       const carrierSettingsMatch = path.match(/^\/admin\/store-carriers\/(jd|sf)$/);
       if (carrierSettingsMatch && route.request().method() === 'PATCH') {
@@ -578,7 +586,7 @@ try {
   const trigger = page.getByRole('button', { name: /快捷导航/ });
   await trigger.click();
   const menu = page.getByRole('dialog', { name: '快速前往' });
-  assert.equal(await menu.getByRole('option').count(), 34);
+  assert.equal(await menu.getByRole('option').count(), 36);
   assert.equal(await menu.getByRole('combobox').evaluate((el) => el === document.activeElement), true);
   await menu.getByRole('combobox').fill('no-such-page');
   await menu.getByText('没有找到相关页面').waitFor();
@@ -591,7 +599,7 @@ try {
   assert.equal(await trigger.evaluate((el) => el === document.activeElement), true);
   assert.equal(await page.evaluate(() => document.body.style.overflow), '');
 
-  const destinations = ['实践页面', '实践目录', '此刻观察', '共同实践', '日常之物', '商品管理', '期刊列表', '首页策展', '人物故事', '微声音', '本期讨论', '往期策展', '媒体库', '我的页面设置', '关于 MYRIAD SHE', '关于发布历史', '隐私政策', '用户协议', '历史版本', '会员列表', '一起谈谈内容', '一起谈谈权限', '用户举报', '观察记录管理', '隐私申请', '操作记录', '系统设置', '商城开放', '物流系统', '系统运行状态', '生命牌文案', '生命牌查看', '员工与权限'];
+  const destinations = ['实践页面', '实践目录', '此刻观察', '共同实践', '日常之物', '商品管理', '售价与库存', '订单管理', '期刊列表', '首页策展', '人物故事', '微声音', '本期讨论', '往期策展', '媒体库', '我的页面设置', '关于 MYRIAD SHE', '关于发布历史', '隐私政策', '用户协议', '历史版本', '会员列表', '一起谈谈内容', '一起谈谈权限', '用户举报', '观察记录管理', '隐私申请', '操作记录', '系统设置', '商城开放', '物流系统', '系统运行状态', '生命牌文案', '生命牌查看', '员工与权限'];
   for (const label of destinations) {
     await navigate(label);
     await noOverflow(`desktop ${label}`);
@@ -1102,7 +1110,26 @@ try {
   assert.equal(await page.locator('.brand-popup-settings').count(), 0, 'store page must not render brand popup settings');
   assert.equal(await page.getByText('两处同时开启，用户才能看到商品', { exact: true }).count(), 1);
   const storeMenu = page.getByRole('navigation', { name: '商城子菜单' });
-  assert.deepEqual(await storeMenu.getByRole('button').allTextContents(), ['日常之物', '商品管理', '商城开放', '物流系统']);
+  assert.deepEqual(await storeMenu.getByRole('button').allTextContents(), ['日常之物', '商品管理', '售价与库存', '订单管理', '商城开放', '物流系统']);
+  await storeMenu.getByRole('button', { name: '售价与库存', exact: true }).click();
+  const inventory = page.locator('#store-inventory');
+  await inventory.getByText('小程序购买入口暂未开放，可以提前设置售价和库存。').waitFor();
+  await inventory.getByRole('button', { name: '编辑库存 随身记录本' }).click();
+  await inventory.getByLabel('售价（元）').fill('88.50');
+  await inventory.getByLabel('实物库存').fill('6');
+  await inventory.getByLabel('允许购买').check();
+  await inventory.getByRole('button', { name: '保存售价和库存' }).click();
+  await inventory.getByText('售价和库存已保存。').waitFor();
+  assert.equal(inventoryRow.unitPriceCents, 8850);
+  assert.equal(inventoryRow.stockOnHand, 6);
+  assert.equal(inventoryRow.enabled, true);
+  await storeMenu.getByRole('button', { name: '订单管理', exact: true }).click();
+  const storeOrders = page.locator('#store-orders');
+  await storeOrders.getByText('暂无符合条件的订单。').waitFor();
+  await storeOrders.getByLabel('订单状态').selectOption('expired');
+  const orderQuery = page.waitForRequest(request => request.url().includes('/admin/store/orders?') && request.url().includes('status=expired'));
+  await storeOrders.getByRole('button', { name: '查询订单' }).click();
+  await orderQuery;
   await storeMenu.getByRole('button', { name: '物流系统', exact: true }).click();
   const logistics = page.locator('#store-logistics');
   await logistics.getByText('还没有运单记录。', { exact: true }).waitFor();
@@ -1496,13 +1523,14 @@ try {
       || (request.method === 'PUT' && request.path === '/content/practice-copy/manage')
       || (request.method === 'PATCH' && request.path === '/content/practice/manage')
       || (request.method === 'PATCH' && request.path === '/content/daily-objects/manage')
+      || (request.method === 'PATCH' && request.path === '/admin/store/inventory/notebook')
       || (request.method === 'PATCH' && request.path === '/content/issues/issue-1')
       || (request.method === 'PATCH' && /^\/content\/issues\/(issue-1|issue-2)\/lifecycle$/.test(request.path))
       || (request.method === 'DELETE' && request.path === '/content/issues/issue-1')),
     true,
     'navigation and draft tests must not persist unrelated data',
   );
-  console.log('PASS: 34 authorized destinations, product editing and shared shop draft, store navigation and shipment registration/editing/filtering, legacy practice API normalization, issue required-field validation and editable edition copy, read-only health checks and dependency failure recovery, discussion content/restriction views, aggregate summary counts, 3 responsive viewport sizes, notification interactions, editor drafts, refresh confirmation/failure, dialogs/focus/scroll, command search/keyboard/permissions, sidebar persistence and reduced motion.');
+  console.log('PASS: 36 authorized destinations, inventory configuration and order filtering, product editing and shared shop draft, store navigation and shipment registration/editing/filtering, legacy practice API normalization, issue required-field validation and editable edition copy, read-only health checks and dependency failure recovery, discussion content/restriction views, aggregate summary counts, 3 responsive viewport sizes, notification interactions, editor drafts, refresh confirmation/failure, dialogs/focus/scroll, command search/keyboard/permissions, sidebar persistence and reduced motion.');
 } finally {
   await browser?.close();
   await server.close();

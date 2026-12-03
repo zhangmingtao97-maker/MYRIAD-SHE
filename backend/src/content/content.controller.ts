@@ -20,6 +20,7 @@ import { findActiveDiscussionRestriction } from '../discussion/discussion-restri
 import { readDiscussionSupportSettings } from '../discussion/discussion-support-settings';
 import { issueModuleTypes, type IssueAudioAction, type IssueAudioTrack, type IssueDraftContent, type IssueModule, type IssueModuleType, type JournalPublicationRow, type PublicHomeCache, type PublicHomeResponse } from './journal-content';
 import { publishJournalIssue } from './journal-publication';
+import { isStoreCheckoutEnabled, isStoreDisplayOpen } from '../store/store-access';
 
 const allowedImageTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const allowedAudioTypes = ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/x-m4a'];
@@ -2751,20 +2752,8 @@ export class ContentController {
   @Get('store-status')
   @Header('Cache-Control', 'no-store')
   async storeStatus() {
-    return { open: await this.isStoreOpen() };
-  }
-
-  /**
-   * 商城总闸：系统设置里的 store_enabled 与实践入口 daily-goods 必须同时开启。
-   * 任一关闭时，日常之物不对外提供商品，避免后台显示“未开放”而前端仍在售。
-   */
-  private async isStoreOpen() {
-    const result = await this.database.query<{ store: unknown; entryEnabled: unknown }>(
-      `select (select value from system_settings where key = 'store_enabled') as store,
-              (select enabled from content_practice_entries where coalesce(target, key) = 'daily-goods' order by sort_order limit 1) as "entryEnabled"`,
-    );
-    const row = result.rows[0];
-    return row?.store === true && row?.entryEnabled === true;
+    const open = await isStoreDisplayOpen(this.database);
+    return isStoreCheckoutEnabled(this.config) ? { open, checkoutEnabled: open } : { open };
   }
 
   private async readDailyObjectsContent() {
@@ -2795,11 +2784,27 @@ export class ContentController {
     const articleImageUrl = await this.resolveDailyObjectImageUrl(content.articleImage);
     const publicContent = { ...content, articleImageUrl };
     // 未开放时不下发商品（含价格与图片签名），只保留页面文案供落地页使用。
-    if (!(await this.isStoreOpen())) return { ...publicContent, products: [] };
-    const products = await Promise.all(content.products.map(async (product) => {
+    if (!(await isStoreDisplayOpen(this.database))) return { ...publicContent, products: [] };
+    const saleOffers = new Map<string, { price: number; inStock: boolean }>();
+    if (isStoreCheckoutEnabled(this.config)) {
+      const { rows } = await this.database.query<{ id: string; price: number; inStock: boolean }>(
+        `select product_id as id, unit_price_cents as price, stock_on_hand > coalesce((
+          select sum(quantity) from store_orders
+          where product_id = store_inventory.product_id and status = 'pending_payment' and expires_at > statement_timestamp()
+        ), 0) as "inStock" from store_inventory where enabled`,
+      );
+      for (const row of rows) saleOffers.set(row.id, row);
+    }
+    const visibleProducts = content.products.filter((product): product is typeof product & { id: string } =>
+      product.enabled === true && typeof product.id === 'string');
+    const products = await Promise.all(visibleProducts.map(async (product) => {
       const image = typeof product.image === 'string' ? product.image : '';
-      if (!product.enabled || !image.startsWith('content/image/')) return product;
-      return { ...product, image: await this.resolveDailyObjectImageUrl(image) };
+      const offer = saleOffers.get(product.id);
+      return {
+        ...product,
+        ...(offer ? { salePriceCents: offer.price, inStock: offer.inStock, price: '¥' + (offer.price / 100).toFixed(2), priceLabel: '' } : {}),
+        image: image.startsWith('content/image/') ? await this.resolveDailyObjectImageUrl(image) : image,
+      };
     }));
     return { ...publicContent, products };
   }

@@ -43,7 +43,7 @@
       <view class="shop-brand">
         <image class="brand-mark shop-brand-mark" src="/assets/shop/brand-mark.svg" mode="aspectFit" aria-label="MYRIAD SHE 品牌标志" />
         <view class="shop-brand-name">{{content.brandName}}<text>{{content.brandSubtitle}}</text></view>
-        <view class="shop-text shop-bag" role="button" aria-label="购物袋，0件，仅供预览" tabindex="0" bindtap="handleBag">购物袋 <text>00</text></view>
+        <view wx:if="{{checkoutEnabled}}" class="shop-text shop-bag" role="button" tabindex="0" bindtap="openOrders">我的订单</view>
       </view>
 
       <view class="shop-header">

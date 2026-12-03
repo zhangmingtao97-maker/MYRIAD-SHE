@@ -2535,7 +2535,10 @@ test('a connection with an unconfirmed advisory lock is discarded', async () => 
   assert.deepEqual(events, ['select pg_advisory_lock(hashtext($1))', 'release:error']);
 });
 
-function storeGateHarness(options: { store: boolean; entry: boolean; products?: unknown[]; content?: Record<string, unknown>; storage?: StorageService }) {
+function storeGateHarness(options: {
+  store: boolean; entry: boolean; products?: unknown[]; content?: Record<string, unknown>; storage?: StorageService;
+  offers?: { id: string; price: number; inStock: boolean }[];
+}) {
   const queried: string[] = [];
   const products = options.products ?? [
     { id: '01', name: '日常之物 01', english: 'daily-01', image: '/assets/shop/shop-item-01.svg', price: '¥100.00', priceLabel: '含税', description: '说明', optionDetails: '', dailyUseDetails: '', deliveryDetails: '', enabled: true },
@@ -2553,6 +2556,7 @@ function storeGateHarness(options: { store: boolean; entry: boolean; products?: 
       if (sql.includes('from content_daily_objects')) {
         return { rows: [{ editVersion: 3, content }], rowCount: 1 };
       }
+      if (sql.includes('from store_inventory')) return { rows: options.offers ?? [] };
       return { rows: [], rowCount: 0 };
     },
   } as unknown as DatabaseService;
@@ -2560,7 +2564,8 @@ function storeGateHarness(options: { store: boolean; entry: boolean; products?: 
     objectMetadata: async () => { throw new Error('storage must not be used for local assets'); },
     createDownloadUrl: async () => { throw new Error('storage must not be used for local assets'); },
   } as unknown as StorageService);
-  const controller = new ContentController(database, storage, {} as AuditService, new ConfigService({}), {} as RedisService, {} as JwtService);
+  const controller = new ContentController(database, storage, {} as AuditService,
+    new ConfigService({ APP_ENV: 'local', STORE_CHECKOUT_ENABLED: String(Boolean(options.offers)) }), {} as RedisService, {} as JwtService);
   return { controller, queried };
 }
 
@@ -2750,6 +2755,23 @@ test('daily objects returns products once the store is open', async () => {
   const result = await controller.dailyObjects();
   assert.equal(result.products.length, 2);
   assert.equal(result.products[0].id, '01');
+});
+
+test('daily objects publishes checkout prices and shows when a configured product is out of stock', async () => {
+  const { controller } = storeGateHarness({
+    store: true, entry: true, offers: [{ id: '01', price: 8850, inStock: false }],
+  });
+  assert.deepEqual(await controller.storeStatus(), { open: true, checkoutEnabled: true });
+  const [configured, displayOnly] = (await controller.dailyObjects()).products;
+  assert.deepEqual([configured.price, configured.salePriceCents, configured.inStock], ['¥88.50', 8850, false]);
+  assert.equal(displayOnly.salePriceCents, undefined);
+});
+test('daily objects never returns hidden products through the public route', async () => {
+  const visible = dailyObjectsDto().products[0];
+  const { controller } = storeGateHarness({
+    store: true, entry: true, products: [visible, { ...visible, id: '02', enabled: false }],
+  });
+  assert.deepEqual((await controller.dailyObjects()).products.map(item => item.id), ['01']);
 });
 test('public brand popup is disabled when launch display is off', async () => {
   const database = {

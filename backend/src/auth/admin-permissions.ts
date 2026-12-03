@@ -14,6 +14,7 @@ export const adminModuleIds = [
   'life-cards',
   'life-card-views',
   'logistics',
+  'store-sales',
   'settings',
 ] as const;
 
@@ -35,6 +36,15 @@ const uuid = '[0-9a-fA-F-]{36}';
  * 发布、删除媒体、停用会员、修改系统设置、员工管理等受控操作仍只允许超级管理员。
  */
 export const adminModules: AdminModuleDefinition[] = [
+  {
+    id: 'store-sales',
+    label: '商城库存与订单',
+    description: '维护商品售价、库存，查询商城订单',
+    rules: [
+      { method: 'GET', pattern: /^\/admin\/store\/(?:inventory|orders)$/ },
+      { method: 'PATCH', pattern: /^\/admin\/store\/inventory\/[a-z0-9][a-z0-9-]{1,31}$/ },
+    ],
+  },
   {
     id: 'logistics',
     label: '商城物流',

@@ -458,7 +458,7 @@ export interface DailyObjectsContent {
   everydayObjectsTitle: string;
   everydayObjectsEnglish: string;
   everydayObjectsIntro: string;
-  products: Array<{ id: string; name: string; english: string; image: string; price: string; priceLabel: string; description: string; optionDetails: string; dailyUseDetails: string; deliveryDetails: string; enabled: boolean }>;
+  products: Array<{ id: string; name: string; english: string; image: string; price: string; priceLabel: string; description: string; optionDetails: string; dailyUseDetails: string; deliveryDetails: string; enabled: boolean; salePriceCents?: number; inStock?: boolean }>;
 }
 
 export interface MinePageContent {
@@ -824,16 +824,21 @@ export function isDailyObjectsContent(value: unknown): value is DailyObjectsCont
     && isBoundedText(item.name, 80, 1) && isBoundedText(item.english, 80, 1) && isBoundedText(item.image, 2048, 1)
     && isBoundedText(item.price, 40) && isBoundedText(item.priceLabel, 80) && isBoundedText(item.description, 1000, 1)
     && isBoundedText(item.optionDetails, 1000) && isBoundedText(item.dailyUseDetails, 1000) && isBoundedText(item.deliveryDetails, 1000)
-    && typeof item.enabled === 'boolean');
+    && typeof item.enabled === 'boolean'
+    && (item.inStock === undefined || typeof item.inStock === 'boolean')
+    && (item.salePriceCents === undefined || (typeof item.salePriceCents === 'number' && Number.isSafeInteger(item.salePriceCents)
+      && item.salePriceCents >= 1 && item.salePriceCents <= 10000000)));
 }
 
 export interface StoreStatus {
   open: boolean;
+  checkoutEnabled?: boolean;
 }
 
 /** 商城总闸状态：由后台系统设置的 store_enabled 与实践入口 daily-goods 共同决定。 */
 export function isStoreStatus(value: unknown): value is StoreStatus {
-  return isRecord(value) && typeof value.open === 'boolean';
+  return isRecord(value) && typeof value.open === 'boolean'
+    && (value.checkoutEnabled === undefined || typeof value.checkoutEnabled === 'boolean');
 }
 
 function isPracticeFontSize(value: unknown): value is number {

@@ -11,6 +11,8 @@
     "pages/daily-objects/index",
     "pages/daily-bag/index",
     "pages/daily-object-detail/index",
+    "pages/store-checkout/index",
+    "pages/store-orders/index",
     "pages/contact-support/index",
     "pages/shared-practice/index",
     "pages/discussion/index",

@@ -1,0 +1,32 @@
+<view class="store-flow">
+  <view wx:if="{{loading}}" class="store-panel">正在读取结算信息…</view>
+  <block wx:else>
+    <view class="store-panel">
+      <view class="store-heading">收货地址</view>
+      <picker wx:if="{{addresses.length}}" mode="selector" range="{{addresses}}" range-key="detailInfo"
+        value="{{addressIndex}}" disabled="{{submitting}}" bindchange="pickAddress">
+        <view class="store-address">{{addresses[addressIndex].userName}} · {{addresses[addressIndex].maskedPhone}}</view>
+        <view class="store-muted">{{addresses[addressIndex].regionText}} {{addresses[addressIndex].detailInfo}}　›</view>
+      </picker>
+      <button class="store-link" disabled="{{submitting}}" bindtap="editAddresses">{{addresses.length ? '管理收货地址' : '添加收货地址'}}</button>
+    </view>
+    <view class="store-panel">
+      <view class="store-heading">{{quote ? quote.productName : '商品与金额'}}</view>
+      <view class="store-line"><text>购买数量</text><view class="store-stepper">
+        <button aria-label="减少数量" disabled="{{quantity <= 1 || submitting || quoting}}" data-delta="-1" bindtap="changeQuantity">−</button>
+        <text>{{quantity}}</text>
+        <button aria-label="增加数量" disabled="{{quantity >= 99 || submitting || quoting}}" data-delta="1" bindtap="changeQuantity">＋</button>
+      </view></view>
+      <block wx:if="{{quote}}">
+        <view class="store-line"><text>单价</text><text>{{unitPrice}}</text></view>
+        <view class="store-line"><text>运费</text><text>{{shipping}}</text></view>
+        <view class="store-line store-total"><text>应付</text><text>{{total}}</text></view>
+      </block>
+      <view wx:if="{{quoting}}" class="store-muted">正在核算金额…</view>
+    </view>
+    <view wx:if="{{error}}" class="store-error" role="alert">{{error}}</view>
+    <button wx:if="{{!quote && !quoting}}" class="store-link" bindtap="load">重新读取报价</button>
+    <button class="store-primary" disabled="{{!quote || !addresses.length || quoting || submitting}}" loading="{{submitting}}" bindtap="submit">提交订单</button>
+    <view class="store-muted">测试结算，暂不扣款。</view>
+  </block>
+</view>

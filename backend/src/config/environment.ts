@@ -20,6 +20,10 @@ function looksLikePlaceholder(value: string) {
 
 export function validateEnvironment(raw: Record<string, unknown>) {
   const environment = String(raw.APP_ENV ?? 'local').toLowerCase();
+  if (String(raw.STORE_CHECKOUT_ENABLED ?? 'false') === 'true') {
+    if (['production', 'prod'].includes(environment)) throw new Error('STORE_CHECKOUT_ENABLED requires a test environment until real payment is integrated');
+    parseIntegerConfig(raw.STORE_SHIPPING_FEE_CENTS, 'STORE_SHIPPING_FEE_CENTS', 0, 0, 100000);
+  }
   if (!['production', 'prod'].includes(environment)) return raw;
 
   const errors: string[] = [];

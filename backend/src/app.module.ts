@@ -33,6 +33,8 @@ import { AdminDiscussionRestrictionController } from './admin/admin-discussion-r
 import { AdminNotificationController } from './admin/admin-notification.controller';
 import { AdminStoreShipmentsController } from './admin/admin-store-shipments.controller';
 import { AdminStoreCarriersController } from './admin/admin-store-carriers.controller';
+import { AdminStoreCheckoutController, StoreCheckoutController } from './store/store-checkout.controller';
+import { StoreCheckoutService } from './store/store-checkout.service';
 import { AdminNotificationService } from './admin/admin-notification.service';
 import { DiscussionReplyNotificationService } from './discussion/discussion-reply-notification.service';
 import { DiscussionSubscriptionController } from './discussion/discussion-subscription.controller';
@@ -47,7 +49,7 @@ import { DiscussionSupportSettingsController } from './discussion/discussion-sup
       useFactory: (config: ConfigService) => ({ secret: config.get('JWT_ACCESS_SECRET') }),
     }),
   ],
-  controllers: [HealthController, AuthController, ContentController, DiscussionPageController, LegalDocumentsController, ObservationController, DiscussionContributionController, DiscussionReportController, DiscussionSubscriptionController, DiscussionAccessController, DiscussionSupportSettingsController, UserController, ShippingAddressController, AdminObservationController, AdminDiscussionContributionController, AdminDiscussionReportController, AdminDiscussionRestrictionController, AdminAuditController, AdminPrivacyController, AdminSystemController, AdminManagementController, AdminNotificationController, AdminStoreShipmentsController, AdminStoreCarriersController],
-  providers: [ShippingAddressService, DatabaseService, AuthService, AdminAuthGuard, UserAuthGuard, StorageService, RedisService, AuditService, PrivacyService, DataEncryptionService, AdminNotificationService, DiscussionReplyNotificationService],
+  controllers: [HealthController, AuthController, ContentController, DiscussionPageController, LegalDocumentsController, ObservationController, DiscussionContributionController, DiscussionReportController, DiscussionSubscriptionController, DiscussionAccessController, DiscussionSupportSettingsController, UserController, ShippingAddressController, AdminObservationController, AdminDiscussionContributionController, AdminDiscussionReportController, AdminDiscussionRestrictionController, AdminAuditController, AdminPrivacyController, AdminSystemController, AdminManagementController, AdminNotificationController, AdminStoreShipmentsController, AdminStoreCarriersController, StoreCheckoutController, AdminStoreCheckoutController],
+  providers: [ShippingAddressService, DatabaseService, AuthService, AdminAuthGuard, UserAuthGuard, StorageService, RedisService, AuditService, PrivacyService, DataEncryptionService, AdminNotificationService, DiscussionReplyNotificationService, StoreCheckoutService],
 })
 export class AppModule {}
