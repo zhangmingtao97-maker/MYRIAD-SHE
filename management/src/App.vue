@@ -4,6 +4,7 @@ import { apiBase, apiFetch, maxAdminSessionSeconds, positiveEnvNumber, readAdmin
 import './admin-styles';
 import LegalDocumentManager from './components/LegalDocumentManager.vue';
 import SystemHealth from './components/SystemHealth.vue';
+import StoreLogistics from './components/StoreLogistics.vue';
 import EditorialWorkspace, { type WorkspaceMetric, type WorkspaceTask } from './components/EditorialWorkspace.vue';
 import MemberDetailDialog from './components/MemberDetailDialog.vue';
 import type { Member, MemberAddress, MemberDetail } from './member-profile';
@@ -978,6 +979,7 @@ const adminModules = [
   { id: 'audit', label: '操作记录', description: '查看谁在什么时候做了什么' },
   { id: 'life-cards', label: '生命牌文案', description: '生命牌文案的查看、导入与逐日编辑' },
   { id: 'life-card-views', label: '生命牌查看记录', description: '小程序生命牌查看记录' },
+  { id: 'logistics', label: '商城物流', description: '登记、查询和更新京东与顺丰运单' },
   { id: 'settings', label: '系统设置', description: '业务设置只读与数据库迁移状态' },
 ] as const;
 type AdminModuleId = typeof adminModules[number]['id'];
@@ -1483,7 +1485,7 @@ const isSuperAdmin = computed(() => adminRole.value === 'super_admin');
 const adminModuleList = computed<AdminModuleId[]>(() => adminPermissions.value ?? effectiveModulesForRole(adminRole.value, null));
 const canAccessAnyModule = computed(() => adminModuleList.value.length > 0);
 
-type AuditCategory = '内容发布' | '讨论管理' | '会员操作' | '观察记录' | '账户与权限' | '隐私与安全' | '系统设置';
+type AuditCategory = '内容发布' | '讨论管理' | '会员操作' | '观察记录' | '账户与权限' | '隐私与安全' | '商城物流' | '系统设置';
 type AuditActionDefinition = { label: string; category: AuditCategory };
 const auditActionDefinitions: Record<string, AuditActionDefinition> = {
   'admin.auth.login_succeeded': { label: '成功登录后台', category: '账户与权限' },
@@ -1563,8 +1565,11 @@ const auditActionDefinitions: Record<string, AuditActionDefinition> = {
   'content.practice.published': { label: '发布了实践页面', category: '内容发布' },
   'content.practice.updated': { label: '更新了实践页面', category: '内容发布' },
   'system.settings.updated': { label: '修改了系统设置', category: '系统设置' },
+  'store.shipment.created': { label: '登记了运单', category: '商城物流' },
+  'store.shipment.updated': { label: '更新了运单', category: '商城物流' },
+  'store.carrier.updated': { label: '更新了承运商接口配置', category: '商城物流' },
 };
-const auditCategoryOrder: AuditCategory[] = ['内容发布', '讨论管理', '会员操作', '观察记录', '账户与权限', '隐私与安全', '系统设置'];
+const auditCategoryOrder: AuditCategory[] = ['内容发布', '讨论管理', '会员操作', '观察记录', '账户与权限', '隐私与安全', '商城物流', '系统设置'];
 const auditActionGroups = auditCategoryOrder.map((category) => ({
   category,
   actions: Object.entries(auditActionDefinitions)
@@ -1573,6 +1578,8 @@ const auditActionGroups = auditCategoryOrder.map((category) => ({
     .sort((left, right) => left.label.localeCompare(right.label, 'zh-CN')),
 }));
 const auditResourceLabels: Record<string, string> = {
+  store_shipment: '物流运单',
+  store_carrier: '承运商接口',
   about_content: '关于页面',
   admin_account: '管理员账号',
   admin_accounts: '管理员账号列表',
@@ -1628,18 +1635,21 @@ const dashboardLoading = ref(false);
 const overviewUpdatedAt = ref('');
 const overviewSyncError = computed(() => visibleDashboardErrors.value.map(({ label }) => label).join('、'));
 const currentPageRefreshing = ref(false);
-type DashboardSection = 'overview' | 'practice' | 'content' | 'observations' | 'contributions' | 'discussion-restrictions' | 'discussion-reports' | 'privacy' | 'audit' | 'members' | 'settings' | 'store-settings' | 'system-health' | 'employees' | 'life-cards' | 'life-card-views';
+type DashboardSection = 'overview' | 'practice' | 'content' | 'observations' | 'contributions' | 'discussion-restrictions' | 'discussion-reports' | 'privacy' | 'audit' | 'members' | 'settings' | StoreSection | 'system-health' | 'employees' | 'life-cards' | 'life-card-views';
 type PageSection = 'mine' | 'privacy-policy' | 'user-agreement' | 'legal-history' | 'privacy-page' | 'about-history';
 type PracticeSection = 'practice' | 'practice-directory' | 'observation' | 'shared-practice' | 'daily-objects';
 type ContentSection = JournalSection | PageSection | PracticeSection | 'media';
-const dashboardSectionKeys = new Set<DashboardSection>(['overview', 'practice', 'content', 'observations', 'contributions', 'discussion-restrictions', 'discussion-reports', 'privacy', 'audit', 'members', 'settings', 'store-settings', 'system-health', 'employees', 'life-cards', 'life-card-views']);
+const dashboardSectionKeys = new Set<DashboardSection>(['overview', 'practice', 'content', 'observations', 'contributions', 'discussion-restrictions', 'discussion-reports', 'privacy', 'audit', 'members', 'settings', 'store-content', 'store-settings', 'logistics', 'system-health', 'employees', 'life-cards', 'life-card-views']);
 const contentSectionKeys = new Set<ContentSection>(['practice', 'practice-directory', 'observation', 'shared-practice', 'daily-objects', 'privacy-page', 'about-history', 'privacy-policy', 'user-agreement', 'legal-history', 'media', 'mine', 'journal-list', 'journal-home', 'journal-story', 'journal-audio', 'journal-discussion', 'journal-archive']);
 const journalSections: JournalSection[] = ['journal-list', 'journal-home', 'journal-story', 'journal-audio', 'journal-discussion', 'journal-archive'];
 const pageSections: PageSection[] = ['mine', 'privacy-policy', 'user-agreement', 'legal-history', 'privacy-page', 'about-history'];
 const practiceSections: PracticeSection[] = ['practice', 'practice-directory', 'observation', 'shared-practice', 'daily-objects'];
 const operationsSections = ['contributions', 'discussion-restrictions', 'discussion-reports', 'observations', 'privacy', 'audit'] as const;
 const settingsSections = ['settings', 'store-settings'] as const;
-const systemSections = [...settingsSections, 'system-health', 'employees'] as const;
+const systemSections = ['settings', 'system-health', 'employees'] as const;
+const storeSections = ['store-content', 'store-settings', 'logistics'] as const;
+const storeModules = { 'store-content': 'practice', 'store-settings': 'settings', logistics: 'logistics' } as const;
+type StoreSection = typeof storeSections[number];
 const lifeCardSections = ['life-cards', 'life-card-views'] as const;
 type OperationsSection = typeof operationsSections[number];
 type SettingsSection = typeof settingsSections[number];
@@ -1662,6 +1672,9 @@ function isSettingsSection(section: DashboardSection | string): section is Setti
 function isSystemSection(section: DashboardSection | string): section is SystemSection {
   return (systemSections as readonly string[]).includes(section);
 }
+function isStoreSection(section: DashboardSection): section is StoreSection {
+  return (storeSections as readonly string[]).includes(section);
+}
 function isLifeCardSection(section: DashboardSection | string): section is LifeCardSection {
   return (lifeCardSections as readonly string[]).includes(section);
 }
@@ -1677,6 +1690,7 @@ function readDashboardLocation() {
     let section = dashboardSectionKeys.has(storedSection as DashboardSection) ? storedSection as DashboardSection : 'overview';
     const legacySection = raw.contentSection === 'issues' ? 'journal-list' : raw.contentSection;
     const contentSection = contentSectionKeys.has(legacySection as ContentSection) ? legacySection as ContentSection : 'practice';
+    if ((section === 'practice' || section === 'content') && contentSection === 'daily-objects') section = 'store-content';
     if (section === 'content' && isPracticeSection(contentSection)) section = 'practice';
     if (section === 'practice' && !isPracticeSection(contentSection)) section = 'content';
     return { section, contentSection };
@@ -1700,7 +1714,7 @@ const staffLandingCandidates: Array<{ section: DashboardSection; contentSection:
   { section: 'audit', contentSection: 'practice', module: 'audit' },
   { section: 'members', contentSection: 'practice', module: 'members' },
   { section: 'settings', contentSection: 'practice', module: 'settings' },
-  { section: 'store-settings', contentSection: 'practice', module: 'settings' },
+  { section: 'logistics', contentSection: 'practice', module: 'logistics' },
   { section: 'system-health', contentSection: 'practice', module: 'settings' },
   { section: 'life-cards', contentSection: 'practice', module: 'life-cards' },
   { section: 'life-card-views', contentSection: 'practice', module: 'life-card-views' },
@@ -1717,6 +1731,7 @@ async function enterDashboardByPermissions() {
   if (isSuperAdmin.value) {
     dashboardInitialized = true;
     await loadDashboard();
+    if (activeSection.value === 'store-settings' && canAccessModule('settings')) await loadSystemSettings();
     if (activeSection.value === 'members' && !members.value.length) await refreshMembers();
     if (activeSection.value === 'employees' && !employees.value.length) await loadEmployees();
     if (activeSection.value === 'life-cards' && !lifeCards.value.length) await loadLifeCards();
@@ -1773,6 +1788,45 @@ const pageNavigationExpanded = ref(initialDashboardLocation.section === 'content
 const operationsNavigationExpanded = ref(isOperationsSection(initialDashboardLocation.section));
 const systemNavigationExpanded = ref(isSystemSection(initialDashboardLocation.section));
 const lifeCardNavigationExpanded = ref(isLifeCardSection(initialDashboardLocation.section));
+const storeNavigationExpanded = ref(isStoreSection(initialDashboardLocation.section));
+const storeLogistics = ref<InstanceType<typeof StoreLogistics> | null>(null);
+const canAccessStore = computed(() => storeSections.some(section => canAccessModule(storeModules[section])));
+
+function openStoreSection(section: StoreSection) {
+  sidebarCollapsed.value = false;
+  activeSection.value = section;
+  storeNavigationExpanded.value = true;
+  if (section === 'store-content') {
+    activeContentSection.value = 'daily-objects';
+    if (loadedDashboardAreas.has('daily-objects') && !dailyObjectsDirty.value) void refreshDashboardArea('daily-objects');
+  }
+  if (section === 'store-settings') {
+    settingsMessage.value = '';
+    settingsError.value = '';
+    void loadSystemSettings();
+  }
+}
+
+function openStoreNavigation() {
+  if (isStoreSection(activeSection.value)) {
+    storeNavigationExpanded.value = sidebarCollapsed.value || !storeNavigationExpanded.value;
+    sidebarCollapsed.value = false;
+    return;
+  }
+  const first = storeSections.find(section => canAccessModule(storeModules[section]));
+  if (first) openStoreSection(first);
+}
+
+async function requestStoreShipment(path: string, init?: RequestInit) {
+  const session = sessionGeneration;
+  const headers = new Headers(init?.headers);
+  headers.set('Authorization', `Bearer ${token.value}`);
+  const response = await apiFetch(`${apiBase}${path}`, { ...init, headers });
+  if (handleAdminUnauthorized(response, session)) throw new Error('后台登录已过期，请重新登录。');
+  assertSession(session);
+  return response;
+}
+
 function openJournalNavigation() {
   const onJournal = activeSection.value === 'content' && (isJournalSection(activeContentSection.value) || activeContentSection.value === 'media');
   const shouldCollapse = !sidebarCollapsed.value && onJournal && journalNavigationExpanded.value;
@@ -1970,6 +2024,7 @@ watch([activeSection, activeContentSection], ([section, contentSection]) => {
 watch(activeSection, (section) => {
   if (isOperationsSection(section)) operationsNavigationExpanded.value = true;
   if (isSystemSection(section)) systemNavigationExpanded.value = true;
+  if (isStoreSection(section)) storeNavigationExpanded.value = true;
   if (isLifeCardSection(section)) lifeCardNavigationExpanded.value = true;
   if (section === 'contributions' && loggedIn.value) void refreshDiscussionContributions();
   if (section === 'discussion-restrictions' && loggedIn.value) void refreshDiscussionRestrictions();
@@ -1981,7 +2036,6 @@ const currentView = computed(() => {
     if (activeContentSection.value === 'practice-directory') return { eyebrow: 'PRACTICE / DIRECTORY', title: '实践目录' };
     if (activeContentSection.value === 'observation') return { eyebrow: 'PRACTICE / CONTENT / OBSERVATION', title: '此刻观察' };
     if (activeContentSection.value === 'shared-practice') return { eyebrow: 'PRACTICE / CONTENT / SHARED PRACTICE', title: '共同实践' };
-    if (activeContentSection.value === 'daily-objects') return { eyebrow: 'PRACTICE / DAILY OBJECTS', title: '日常之物' };
     if (activeContentSection.value === 'privacy-page') return { eyebrow: 'PRIVACY / ABOUT', title: '关于 MYRIAD SHE' };
     if (activeContentSection.value === 'about-history') return { eyebrow: 'PRIVACY / ABOUT / HISTORY', title: '关于发布历史' };
     if (activeContentSection.value === 'privacy-policy') return { eyebrow: 'MINE / PRIVACY / POLICY', title: '隐私政策' };
@@ -2020,7 +2074,9 @@ const currentView = computed(() => {
     audit: { eyebrow: 'AUDIT LOG / 操作记录', title: '操作记录' },
     members: { eyebrow: 'MEMBERS / DIRECTORY', title: '会员列表' },
     settings: { eyebrow: 'SYSTEM / SETTINGS', title: '系统设置' },
+    'store-content': { eyebrow: 'COMMERCE / DAILY OBJECTS', title: '日常之物' },
     'store-settings': { eyebrow: 'COMMERCE / STORE', title: '商城开放' },
+    logistics: { eyebrow: 'COMMERCE / LOGISTICS', title: '物流系统' },
     'system-health': { eyebrow: 'SYSTEM / HEALTH', title: '系统运行状态' },
     employees: { eyebrow: 'SYSTEM / EMPLOYEES', title: '员工与权限' },
     'life-cards': { eyebrow: 'CONTENT / LIFE CARDS', title: '生命牌文案' },
@@ -2046,7 +2102,6 @@ const adminDestinations: AdminDestination[] = [
     ['practice-directory', '实践目录', '配置实践目录与各个内容入口。'],
     ['observation', '此刻观察', '编辑观察引导，让每一次记录更有温度。'],
     ['shared-practice', '共同实践', '管理共同实践的介绍、规则与引导。'],
-    ['daily-objects', '日常之物', '维护物品内容，预览并发布草稿。'],
   ] as const).map(([id, label, description]) => ({ id, label, description, group: '实践', keywords: 'practice', section: 'practice' as const, contentSection: id, module: 'practice' as const })),
   ...([
     ['journal-list', '期刊列表', '管理每一期内容，从草稿到正式发布。'],
@@ -2079,7 +2134,9 @@ const adminDestinations: AdminDestination[] = [
     ['life-card-views', '生命牌查看', '筛选生命牌的查看记录与使用情况。'],
   ] as const).map(([id, label, description]) => ({ id, label, description, group: '生命牌', keywords: 'life cards', section: id, module: id })),
   { id: 'settings', label: '系统设置', group: '系统管理', description: '管理维护公告、支持渠道与品牌图弹窗。', keywords: 'system settings support maintenance brand popup launch image', section: 'settings', module: 'settings' },
-  { id: 'store-settings', label: '商城开放', group: '系统管理', description: '独立控制商城是否对外营业，并查看目录入口联动规则。', keywords: 'store commerce shop settings', section: 'store-settings', module: 'settings' },
+  { id: 'daily-objects', label: '日常之物', group: '商城', description: '维护商城页面、商品内容和首页入口。', keywords: '商城 商品 store shop practice', section: 'store-content', module: 'practice' },
+  { id: 'store-settings', label: '商城开放', group: '商城', description: '独立控制商城是否对外营业，并查看目录入口联动规则。', keywords: 'store commerce shop settings', section: 'store-settings', module: 'settings' },
+  { id: 'logistics', label: '物流系统', group: '商城', description: '登记运单并查询京东物流和顺丰速运。', keywords: '商城 京东 顺丰 发货 运单 shipping logistics', section: 'logistics', module: 'logistics' },
   { id: 'system-health', label: '系统运行状态', group: '系统管理', description: '查看数据库、对象存储和 Redis 缓存的检查结果。', keywords: 'system health readiness database redis', section: 'system-health', module: 'settings' },
   { id: 'employees', label: '员工与权限', group: '系统管理', description: '管理员工账号、角色与模块授权。', keywords: 'admin employees permissions', section: 'employees', superOnly: true },
 ];
@@ -2109,11 +2166,11 @@ async function selectAdminDestination(id: string) {
     activeSection.value = 'practice';
     activeContentSection.value = target.contentSection || 'practice';
     practiceNavigationExpanded.value = true;
-    if (target.contentSection === 'daily-objects') openDailyObjectsEditor();
   } else if (target.section === 'members') openMembersNavigation();
   else if (isOperationsSection(target.section)) openOperationsSubsection(target.section);
   else if (isLifeCardSection(target.section)) openLifeCardSubsection(target.section);
   else if (isSystemSection(target.section)) openSystemSubsection(target.section);
+  else if (isStoreSection(target.section)) openStoreSection(target.section);
   else activeSection.value = target.section;
   await nextTick();
   document.querySelector<HTMLElement>('.topbar h1')?.focus({ preventScroll: true });
@@ -4013,9 +4070,8 @@ function dashboardAreas(): DashboardArea[] {
       'counts',
     ];
   }
-  if (section === 'practice' && canAccessModule('practice')) {
-    return content === 'daily-objects' ? ['practice', 'daily-objects'] : ['practice'];
-  }
+  if (section === 'store-content' && canAccessModule('practice')) return ['practice', 'daily-objects'];
+  if (section === 'practice' && canAccessModule('practice')) return ['practice'];
   if (section === 'content' && isJournalSection(content) && canAccessModule('journal')) return ['journal'];
   if (section === 'content' && canAccessModule('pages')) {
     if (content === 'mine') return ['mine'];
@@ -4204,16 +4260,14 @@ async function loadDashboard(areas = dashboardAreas(), requireSuccess = false) {
 async function refreshCurrentPage() {
   if (currentPageRefreshing.value || dashboardLoading.value) return;
   const location = { section: activeSection.value, contentSection: activeContentSection.value };
-  const dailyHome = location.section === 'practice' && location.contentSection === 'daily-objects'
-    && practiceEntryTab('daily-objects') === 'home';
+  const dailyHome = location.section === 'store-content' && practiceEntryTab('daily-objects') === 'home';
   if (isSettingsSection(location.section)
     && JSON.stringify(systemSettings.value) !== JSON.stringify(systemSettingsOriginal.value)
     && !window.confirm('刷新会放弃尚未保存的系统设置修改，是否继续？')) return;
-  if (location.section === 'practice' && canAccessModule('practice')
-    && (['practice', 'practice-directory', 'observation', 'shared-practice'].includes(location.contentSection) || dailyHome)
+  if ((location.section === 'practice' || dailyHome) && canAccessModule('practice')
     && practiceContentDirty.value
     && !window.confirm('刷新会放弃尚未保存的实践文案修改，是否继续？')) return;
-  if (location.contentSection === 'daily-objects' && location.section === 'practice' && !dailyHome && dailyObjectsDirty.value
+  if (location.section === 'store-content' && !dailyHome && dailyObjectsDirty.value
     && !window.confirm('刷新会放弃尚未保存的日常之物修改，是否继续？')) return;
   if (location.section === 'life-cards' && lifeCardDraft.value
     && JSON.stringify(lifeCardDraft.value) !== JSON.stringify(lifeCards.value.find((card) => card.month === lifeCardDraft.value?.month && card.day === lifeCardDraft.value?.day))
@@ -4222,10 +4276,12 @@ async function refreshCurrentPage() {
   const scrollY = window.scrollY;
   currentPageRefreshing.value = true;
   try {
-    if (location.section === 'practice' && location.contentSection === 'daily-objects' && !dailyHome) {
+    if (location.section === 'store-content' && !dailyHome) {
       await loadDailyObjectsContent(true);
-    } else if (location.section === 'practice') {
+    } else if (location.section === 'practice' || dailyHome) {
       await reloadPracticeContent(true);
+    } else if (location.section === 'logistics') {
+      await storeLogistics.value?.reload();
     } else if (location.section === 'overview') {
       await loadDashboard();
     } else if (location.section === 'content') {
@@ -4569,14 +4625,8 @@ function isWeixinArticleUrl(value: string) {
   }
 }
 
-function openDailyObjectsEditor() {
-  activeContentSection.value = 'daily-objects';
-  if (!dailyObjectsContent.value || !dailyObjectsDirty.value) void loadDailyObjectsContent();
-}
-
 function openDailyObjectsEntrySettings() {
-  activeSection.value = 'practice';
-  activeContentSection.value = 'daily-objects';
+  openStoreSection('store-content');
   setPracticeEntryTab('daily-objects', 'home');
   if (!practiceContent.value) void loadDashboard();
 }
@@ -7318,7 +7368,15 @@ onBeforeUnmount(() => {
                 <Transition name="subnav" @enter="enterSubnav" @after-enter="afterEnterSubnav" @leave="leaveSubnav" @after-leave="afterLeaveSubnav"><nav v-if="activeSection === 'practice' && practiceNavigationExpanded && !sidebarCollapsed" id="practice-navigation" class="dashboard-subnav" aria-label="实践子菜单">
                   <button class="dashboard-subtab" :class="{ active: activeContentSection === 'practice' }" :aria-current="activeContentSection === 'practice' ? 'page' : undefined" @click="activeContentSection = 'practice'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12v14H6zM9 8h6m-6 4h6m-6 4h3" /></svg><span>实践页面</span></button>
                   <button class="dashboard-subtab" :class="{ active: activeContentSection === 'practice-directory' }" :aria-current="activeContentSection === 'practice-directory' ? 'page' : undefined" @click="activeContentSection = 'practice-directory'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9" /></svg><span>实践目录</span></button>
-                  <button class="dashboard-subtab" :class="{ active: activeContentSection === 'observation' }" :aria-current="activeContentSection === 'observation' ? 'page' : undefined" @click="activeContentSection = 'observation'"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v4.7l3.2 2" /></svg><span>此刻观察</span></button><button class="dashboard-subtab" :class="{ active: activeContentSection === 'shared-practice' }" :aria-current="activeContentSection === 'shared-practice' ? 'page' : undefined" @click="activeContentSection = 'shared-practice'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4zM7 9h10M7 12h7M7 15h4" /></svg><span>共同实践</span></button><button class="dashboard-subtab" :class="{ active: activeContentSection === 'daily-objects' }" :aria-current="activeContentSection === 'daily-objects' ? 'page' : undefined" @click="openDailyObjectsEditor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l1 12H4L5 8Zm4 0V6a3 3 0 0 1 6 0v2" /></svg><span>日常之物</span></button>
+                  <button class="dashboard-subtab" :class="{ active: activeContentSection === 'observation' }" :aria-current="activeContentSection === 'observation' ? 'page' : undefined" @click="activeContentSection = 'observation'"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v4.7l3.2 2" /></svg><span>此刻观察</span></button><button class="dashboard-subtab" :class="{ active: activeContentSection === 'shared-practice' }" :aria-current="activeContentSection === 'shared-practice' ? 'page' : undefined" @click="activeContentSection = 'shared-practice'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4zM7 9h10M7 12h7M7 15h4" /></svg><span>共同实践</span></button>
+                </nav></Transition>
+              </div>
+              <div v-if="canAccessStore" class="dashboard-nav-group store-nav-group" :class="{ expanded: isStoreSection(activeSection) && storeNavigationExpanded && !sidebarCollapsed }">
+                <button type="button" class="dashboard-tab" :class="{ active: isStoreSection(activeSection) }" :aria-label="sidebarCollapsed ? '商城' : undefined" :title="sidebarCollapsed ? '商城' : undefined" :aria-expanded="isStoreSection(activeSection) && storeNavigationExpanded && !sidebarCollapsed" aria-controls="store-navigation" @click.stop="openStoreNavigation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l1 12H4L5 8Zm4 1V7a3 3 0 0 1 6 0v2" /></svg><span>商城</span><svg class="nav-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></button>
+                <Transition name="subnav" @enter="enterSubnav" @after-enter="afterEnterSubnav" @leave="leaveSubnav" @after-leave="afterLeaveSubnav"><nav v-if="isStoreSection(activeSection) && storeNavigationExpanded && !sidebarCollapsed" id="store-navigation" class="dashboard-subnav" aria-label="商城子菜单">
+                  <button v-if="canAccessModule('practice')" type="button" class="dashboard-subtab" :class="{ active: activeSection === 'store-content' }" :aria-current="activeSection === 'store-content' ? 'page' : undefined" @click="openStoreSection('store-content')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 9h10M7 13h6" /></svg><span>日常之物</span></button>
+                  <button v-if="canAccessModule('settings')" type="button" class="dashboard-subtab" :class="{ active: activeSection === 'store-settings' }" :aria-current="activeSection === 'store-settings' ? 'page' : undefined" @click="openStoreSection('store-settings')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8m-5.5-5a8 8 0 1 0 11 0" /></svg><span>商城开放</span></button>
+                  <button v-if="canAccessModule('logistics')" type="button" class="dashboard-subtab" :class="{ active: activeSection === 'logistics' }" :aria-current="activeSection === 'logistics' ? 'page' : undefined" @click="openStoreSection('logistics')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h12v12H3zM15 9h4l3 4v4h-7" /><circle cx="7" cy="17" r="2" /><circle cx="18" cy="17" r="2" /></svg><span>物流系统</span></button>
                 </nav></Transition>
               </div>
               <div v-if="canAccessModule('journal') || canAccessModule('media')" class="dashboard-nav-group journal-nav-group" :class="{ expanded: activeSection === 'content' && (isJournalSection(activeContentSection) || activeContentSection === 'media') && journalNavigationExpanded && !sidebarCollapsed }">
@@ -7367,7 +7425,6 @@ onBeforeUnmount(() => {
                 <button type="button" class="dashboard-tab" :class="{ active: isSystemSection(activeSection) }" :aria-label="sidebarCollapsed ? '系统管理' : undefined" :title="sidebarCollapsed ? '系统管理' : undefined" :aria-expanded="isSystemSection(activeSection) && systemNavigationExpanded && !sidebarCollapsed" aria-controls="system-navigation" @click.stop="openSystemNavigation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6" /></svg><span>系统管理</span><svg class="nav-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></button>
                 <Transition name="subnav" @enter="enterSubnav" @after-enter="afterEnterSubnav" @leave="leaveSubnav" @after-leave="afterLeaveSubnav"><nav v-if="isSystemSection(activeSection) && systemNavigationExpanded && !sidebarCollapsed" id="system-navigation" class="dashboard-subnav" aria-label="系统管理子菜单">
                   <button v-if="canAccessModule('settings')" class="dashboard-subtab" :class="{ active: activeSection === 'settings' }" :aria-current="activeSection === 'settings' ? 'page' : undefined" @click="openSystemSubsection('settings')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15 21 17.5 19.5 20l-2.7-.6a7 7 0 0 1-1.2.7l-.8 2.4h-3l-.8-2.4-1.2-.7L7.1 20l-1.5-2.5L7 15a7 7 0 0 1 0-1.4l-1.4-2.5 1.5-2.5 2.7.6a7 7 0 0 1 1.2-.7l.8-2.4h3l.8 2.4 1.2.7 2.7-.6 1.5 2.5-1.4 2.5a7 7 0 0 1 0 1.4Z" /></svg><span>系统设置</span></button>
-                  <button v-if="canAccessModule('settings')" class="dashboard-subtab" :class="{ active: activeSection === 'store-settings' }" :aria-current="activeSection === 'store-settings' ? 'page' : undefined" @click="openSystemSubsection('store-settings')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8Z" /><path d="M9 9V7a3 3 0 0 1 6 0v2" /></svg><span>商城开放</span></button>
                   <button v-if="canAccessModule('settings')" class="dashboard-subtab" :class="{ active: activeSection === 'system-health' }" :aria-current="activeSection === 'system-health' ? 'page' : undefined" @click="openSystemSubsection('system-health')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M7 6h10M6.5 7.5l4.2 8.7M17.5 7.5l-4.2 8.7"/></svg><span>系统运行状态</span></button>
                   <button v-if="isSuperAdmin" class="dashboard-subtab" :class="{ active: activeSection === 'employees' }" :aria-current="activeSection === 'employees' ? 'page' : undefined" @click="openSystemSubsection('employees')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 5.5a3 3 0 0 1 0 5.8m1.2 2.3a5.5 5.5 0 0 1 3.3 5.1" /></svg><span>员工与权限</span></button>
                 </nav></Transition>
@@ -8384,7 +8441,7 @@ onBeforeUnmount(() => {
           </form>
         </div>
       </section>
-      <section v-if="activeSection === 'practice' && activeContentSection === 'daily-objects'" id="practice-daily-objects-content" class="content-area">
+      <section v-if="activeSection === 'store-content' && canAccessModule('practice')" id="practice-daily-objects-content" class="content-area">
         <div class="section-heading"><div><p class="eyebrow">PRACTICE / DAILY OBJECTS</p><h2>日常之物</h2></div></div>
         <div class="practice-entry-tabs admin-segmented-tabs" role="tablist" :aria-label="`日常之物：首页入口或详情页`">
           <button type="button" role="tab" :class="{ active: practiceEntryTab('daily-objects') === 'home' }" :aria-selected="practiceEntryTab('daily-objects') === 'home'" @click="setPracticeEntryTab('daily-objects', 'home')">首页入口</button>
@@ -8409,7 +8466,7 @@ onBeforeUnmount(() => {
             <PracticeSaveBar :saved-at="practiceSavedAt" :has-draft="Boolean(practiceContent.draft)" :can-view="true" @view="publishedPreview = 'practice'" :dirty="practiceContentDirty" :conflict="practiceContentConflict" :saving="practiceContentSaving" label="日常之物 · 首页入口" :can-publish="isSuperAdmin && Boolean(practiceContent.draft)" @publish="publishPracticeContent" @reload="reloadPracticeContent" />
           </form>
           <form v-else class="practice-form daily-objects-form" @submit.prevent="saveDailyObjectsContent" @focusin="focusDailyField">
-          <section class="daily-shop-gate"><div><h3>开放设置</h3><p>「实践目录 → 日常之物」入口控制目录是否开启；「系统管理 → 商城开放」独立控制商城是否对外营业。两处都开启后才会展示商品。</p></div><button type="button" class="quiet" @click="openDailyObjectsEntrySettings">设置目录入口状态</button></section>
+          <section class="daily-shop-gate"><div><h3>开放设置</h3><p>「实践目录 → 日常之物」入口控制目录是否开启；「商城 → 商城开放」独立控制商城是否对外营业。两处都开启后才会展示商品。</p></div><button type="button" class="quiet" @click="openDailyObjectsEntrySettings">设置目录入口状态</button></section>
           <section class="observation-copy-group daily-landing-editor"><h3>未开放页</h3><p class="field-help full">目录入口或商城关闭时展示。文章标题、节选、配图与公众号链接未填写时，小程序会分别沿用首页人物故事中的对应内容。</p><div class="daily-objects-fields">
             <div class="daily-field" data-daily-field="landing"><label class="full">首屏标题<textarea v-model="dailyObjectsContent.landingTitle" rows="4" maxlength="500" @input="markDailyObjectsDirty"></textarea></label><label class="full">首屏说明<textarea v-model="dailyObjectsContent.landingIntro" rows="3" maxlength="500" @input="markDailyObjectsDirty"></textarea></label><label>开放状态<input v-model="dailyObjectsContent.landingStatus" maxlength="120" @input="markDailyObjectsDirty" /></label><label>品牌中文<input v-model="dailyObjectsContent.brandSubtitle" maxlength="80" @input="markDailyObjectsDirty" /></label></div>
             <div class="daily-field" data-daily-field="her-days"><label>栏目标题<input v-model="dailyObjectsContent.herDaysTitle" maxlength="80" @input="markDailyObjectsDirty" /></label><label>英文标识<input v-model="dailyObjectsContent.herDaysEnglish" maxlength="80" @input="markDailyObjectsDirty" /></label></div>
@@ -9043,7 +9100,7 @@ onBeforeUnmount(() => {
   </div>
 </section>
 
-<section v-if="activeSection === 'store-settings'" id="store-settings-page" class="content-area">
+<section v-if="activeSection === 'store-settings' && canAccessModule('settings')" id="store-settings-page" class="content-area">
   <div class="section-heading"><div><p class="eyebrow">COMMERCE / STORE ACCESS</p><h2>商城开放</h2><p class="section-description">独立控制商城是否对外营业；该开关不会改变「实践目录 → 日常之物」的入口状态。</p></div></div>
   <p v-if="settingsError" class="error" role="alert">{{ settingsError }}</p>
   <p v-if="settingsMessage" class="status-message" role="status">{{ settingsMessage }}</p>
@@ -9062,9 +9119,9 @@ onBeforeUnmount(() => {
       <div>
         <p class="eyebrow">ACCESS RULE</p>
         <h3 id="store-access-rule-title">两处同时开启，用户才能看到商品</h3>
-        <p>「系统管理 → 商城开放」控制商城总闸；「实践目录 → 日常之物」控制目录入口。任意一处关闭，小程序都会展示未开放页面。</p>
+        <p>「商城 → 商城开放」控制商城总闸；「实践目录 → 日常之物」控制目录入口。任意一处关闭，小程序都会展示未开放页面。</p>
       </div>
-      <button type="button" class="quiet" @click="openDailyObjectsEntrySettings">前往实践目录</button>
+      <button v-if="canAccessModule('practice')" type="button" class="quiet" @click="openDailyObjectsEntrySettings">设置目录入口</button>
     </section>
     <div v-if="isSuperAdmin" class="topbar-actions">
       <button :disabled="settingsSaving || settingsLoading || JSON.stringify(systemSettings) === JSON.stringify(systemSettingsOriginal)" @click="saveSystemSettings">{{ settingsSaving ? '保存中…' : '保存商城设置' }}</button>
@@ -9074,6 +9131,7 @@ onBeforeUnmount(() => {
   </div>
 </section>
 
+      <StoreLogistics v-if="activeSection === 'logistics' && canAccessModule('logistics')" ref="storeLogistics" :request="requestStoreShipment" :can-configure-carriers="isSuperAdmin" />
       <SystemHealth
         v-if="activeSection === 'system-health' && canAccessModule('settings')"
         :api-base="apiBase"

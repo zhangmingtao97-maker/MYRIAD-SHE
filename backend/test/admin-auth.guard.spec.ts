@@ -144,6 +144,19 @@ test('null module overrides keep the role defaults', async () => {
   await assert.rejects(denied.guard.canActivate(denied.context), ForbiddenException);
 });
 
+test('store logistics is separately granted and honors the write route', async () => {
+  const base = '/api/admin/store-shipments';
+  const id = '00000000-0000-4000-8000-000000000101';
+  for (const [path, method] of [[base, 'GET'], [base, 'POST'], [base + '/' + id, 'PATCH']]) {
+    const granted = guardFor('support_readonly', path, method, false, ['logistics']);
+    assert.equal(await granted.guard.canActivate(granted.context), true);
+    const denied = guardFor('support_readonly', path, method, false, ['settings']);
+    await assert.rejects(denied.guard.canActivate(denied.context), ForbiddenException);
+  }
+  const deletion = guardFor('support_readonly', base + '/' + id, 'DELETE', false, ['logistics']);
+  await assert.rejects(deletion.guard.canActivate(deletion.context), ForbiddenException);
+});
+
 test('super admins keep super-only routes but respect module grants', async () => {
   const guard = guardFor('super_admin', '/api/admin/employees', 'GET', false, []);
   assert.equal(await guard.guard.canActivate(guard.context), true);

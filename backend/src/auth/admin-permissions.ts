@@ -13,6 +13,7 @@ export const adminModuleIds = [
   'audit',
   'life-cards',
   'life-card-views',
+  'logistics',
   'settings',
 ] as const;
 
@@ -34,6 +35,18 @@ const uuid = '[0-9a-fA-F-]{36}';
  * 发布、删除媒体、停用会员、修改系统设置、员工管理等受控操作仍只允许超级管理员。
  */
 export const adminModules: AdminModuleDefinition[] = [
+  {
+    id: 'logistics',
+    label: '商城物流',
+    description: '登记、查询和更新京东与顺丰运单',
+    rules: [
+      { method: 'GET', pattern: /^\/admin\/store-shipments$/ },
+      { method: 'POST', pattern: /^\/admin\/store-shipments$/ },
+      { method: 'PATCH', pattern: new RegExp(`^/admin/store-shipments/${uuid}$`) },
+      { method: 'GET', pattern: /^\/admin\/store-carriers$/ },
+      { method: 'PATCH', pattern: /^\/admin\/store-carriers\/(?:jd|sf)$/ },
+    ],
+  },
   {
     id: 'journal',
     label: '期刊与首页策展',

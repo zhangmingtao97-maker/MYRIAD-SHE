@@ -30,7 +30,11 @@ try {
     { id: 'audit-2', actorType: 'admin', actorId: 'admin-001', action: 'discussion_restriction.created', resourceType: 'discussion_user_restriction', resourceId: 'restriction-001', metadata: { userId: 'user-002', reason: '测试原因' }, createdAt: '2026-11-04T02:10:00Z' },
     { id: 'audit-3', actorType: 'user', actorId: 'user-003', action: 'privacy.deletion.requested', resourceType: 'privacy_request', resourceId: 'privacy-001', metadata: null, createdAt: '2026-11-04T01:00:00Z' },
   ];
-  const permissions = ['journal', 'practice', 'pages', 'media', 'contributions', 'discussion-reports', 'observations', 'privacy', 'members', 'audit', 'life-cards', 'life-card-views', 'settings'];
+  const permissions = ['journal', 'practice', 'pages', 'media', 'contributions', 'discussion-reports', 'observations', 'privacy', 'members', 'audit', 'life-cards', 'life-card-views', 'logistics', 'settings'];
+  const shipments = [];
+  const carrierSettings = Object.fromEntries(['jd', 'sf'].map(carrier => [carrier, {
+    carrier, enabled: false, version: 1, fields: {}, savedCredentials: [],
+  }]));
   const copy = (richText) => ({ richText, fontSize: 14, color: '#5c493c' });
   const copies = (keys) => Object.fromEntries(keys.split(' ').map((key) => [key, copy('让日常成为新的开始')]));
   const realityStage = (label, align = 'left', spacing = 'standard') => ({
@@ -277,6 +281,42 @@ try {
       requests.push({ path, method: route.request().method(), query: url.search, body });
       const send = (json) => route.fulfill({ json });
       if (path === '/admin/me') return send({ id: 'test-admin', username: 'editor', displayName: 'Test Editor', role, permissions: modules });
+      if (path === '/admin/store-carriers') return send({ items: Object.values(carrierSettings) });
+      const carrierSettingsMatch = path.match(/^\/admin\/store-carriers\/(jd|sf)$/);
+      if (carrierSettingsMatch && route.request().method() === 'PATCH') {
+        const carrier = carrierSettingsMatch[1];
+        const saved = carrierSettings[carrier];
+        if (body.version !== saved.version) return route.fulfill({ status: 409 });
+        const savedCredentials = new Set(saved.savedCredentials);
+        for (const [key, value] of Object.entries(body.credentials)) {
+          if (value === null) savedCredentials.delete(key);
+          else savedCredentials.add(key);
+        }
+        carrierSettings[carrier] = {
+          ...saved, enabled: body.enabled, fields: { ...saved.fields, ...body.fields },
+          version: saved.version + 1, savedCredentials: [...savedCredentials],
+        };
+        return send(carrierSettings[carrier]);
+      }
+      if (path === '/admin/store-shipments' && route.request().method() === 'GET') {
+        const carrier = url.searchParams.get('carrier');
+        const query = (url.searchParams.get('q') || '').toUpperCase();
+        const offset = Number(url.searchParams.get('offset') || 0);
+        const matching = shipments.filter(item => (!carrier || item.carrier === carrier)
+          && (item.waybill.startsWith(query) || item.reference.toUpperCase().startsWith(query)));
+        return send({ items: matching.slice(offset, offset + 20), total: matching.length, offset, limit: 20 });
+      }
+      if (path === '/admin/store-shipments' && route.request().method() === 'POST') {
+        const record = { ...body, id: crypto.randomUUID(), version: 1, updatedAt: timestamp };
+        shipments.unshift(record);
+        return route.fulfill({ status: 201, json: record });
+      }
+      if (path.startsWith('/admin/store-shipments/') && route.request().method() === 'PATCH') {
+        const index = shipments.findIndex(item => path.endsWith('/' + item.id));
+        if (index < 0) return route.fulfill({ status: 404 });
+        shipments[index] = { ...shipments[index], ...body, version: body.version + 1 };
+        return send(shipments[index]);
+      }
       if (path === '/admin/notifications/unread-count') return send({ unreadCount: fixtureUnreadCount });
       if (path === '/admin/notifications') {
         return send({
@@ -529,7 +569,7 @@ try {
   const trigger = page.getByRole('button', { name: /快捷导航/ });
   await trigger.click();
   const menu = page.getByRole('dialog', { name: '快速前往' });
-  assert.equal(await menu.getByRole('option').count(), 32);
+  assert.equal(await menu.getByRole('option').count(), 33);
   assert.equal(await menu.getByRole('combobox').evaluate((el) => el === document.activeElement), true);
   await menu.getByRole('combobox').fill('no-such-page');
   await menu.getByText('没有找到相关页面').waitFor();
@@ -542,7 +582,7 @@ try {
   assert.equal(await trigger.evaluate((el) => el === document.activeElement), true);
   assert.equal(await page.evaluate(() => document.body.style.overflow), '');
 
-  const destinations = ['实践页面', '实践目录', '此刻观察', '共同实践', '日常之物', '期刊列表', '首页策展', '人物故事', '微声音', '本期讨论', '往期策展', '媒体库', '我的页面设置', '关于 MYRIAD SHE', '关于发布历史', '隐私政策', '用户协议', '历史版本', '会员列表', '一起谈谈内容', '一起谈谈权限', '用户举报', '观察记录管理', '隐私申请', '操作记录', '系统设置', '商城开放', '系统运行状态', '生命牌文案', '生命牌查看', '员工与权限'];
+  const destinations = ['实践页面', '实践目录', '此刻观察', '共同实践', '日常之物', '期刊列表', '首页策展', '人物故事', '微声音', '本期讨论', '往期策展', '媒体库', '我的页面设置', '关于 MYRIAD SHE', '关于发布历史', '隐私政策', '用户协议', '历史版本', '会员列表', '一起谈谈内容', '一起谈谈权限', '用户举报', '观察记录管理', '隐私申请', '操作记录', '系统设置', '商城开放', '物流系统', '系统运行状态', '生命牌文案', '生命牌查看', '员工与权限'];
   for (const label of destinations) {
     await navigate(label);
     await noOverflow(`desktop ${label}`);
@@ -1043,6 +1083,8 @@ try {
   assert.equal(await notice.inputValue(), '尚未保存的维护公告');
   await refreshChoice(true);
   assert.equal(await notice.inputValue(), '');
+  await page.getByRole('button', { name: '商城', exact: true }).click();
+  await page.locator('#practice-daily-objects-content').waitFor();
   await navigate('商城开放');
   const storeSettingsCard = page.locator('#store-settings-page .settings-switch-card');
   await storeSettingsCard.waitFor();
@@ -1050,6 +1092,68 @@ try {
   assert.equal(await page.getByRole('checkbox', { name: '商城开放', exact: true }).count(), 1);
   assert.equal(await page.locator('.brand-popup-settings').count(), 0, 'store page must not render brand popup settings');
   assert.equal(await page.getByText('两处同时开启，用户才能看到商品', { exact: true }).count(), 1);
+  const storeMenu = page.getByRole('navigation', { name: '商城子菜单' });
+  assert.deepEqual(await storeMenu.getByRole('button').allTextContents(), ['日常之物', '商城开放', '物流系统']);
+  await storeMenu.getByRole('button', { name: '物流系统', exact: true }).click();
+  const logistics = page.locator('#store-logistics');
+  await logistics.getByText('还没有运单记录。', { exact: true }).waitFor();
+  await logistics.getByRole('button', { name: '登记运单', exact: true }).click();
+  await logistics.getByLabel('承运商', { exact: true }).selectOption('sf');
+  await logistics.getByLabel('运单号', { exact: true }).fill('SF123456789');
+  await logistics.getByLabel('业务编号（选填）').fill('SEND-001');
+  await logistics.getByRole('button', { name: '保存运单' }).click();
+  await logistics.getByText('运单已登记。', { exact: true }).waitFor();
+  assert.equal(await logistics.getByRole('link', { name: /顺丰速运官网查件/ }).getAttribute('href'), 'https://www.sf-express.com/chn/sc/waybill');
+  await logistics.getByRole('button', { name: '编辑运单 SF123456789' }).click();
+  await logistics.getByLabel('跟进状态').selectOption('delivered');
+  await logistics.getByRole('button', { name: '保存运单' }).click();
+  await logistics.getByText('顺丰速运 · 已签收', { exact: true }).waitFor();
+  await logistics.getByLabel('筛选承运商').selectOption('jd');
+  await logistics.getByRole('button', { name: '查询', exact: true }).click();
+  await logistics.getByText('没有符合筛选条件的运单。').waitFor();
+  await logistics.getByLabel('筛选承运商').selectOption('');
+  await logistics.getByLabel('搜索运单').fill('SEND-001');
+  await logistics.getByRole('button', { name: '查询', exact: true }).click();
+  await logistics.getByText('SF123456789', { exact: true }).waitFor();
+  await page.screenshot({ path: resolve(output, 'admin-store-logistics-desktop.png') });
+  await logistics.getByText('接口配置', { exact: true }).click();
+  const jdSettings = logistics.getByRole('form', { name: '京东物流接口配置' });
+  const sfSettings = logistics.getByRole('form', { name: '顺丰速运接口配置' });
+  await sfSettings.waitFor();
+  const jdSwitch = jdSettings.getByRole('switch');
+  const sfSwitch = sfSettings.getByRole('switch');
+  assert.equal(await jdSwitch.isChecked(), false);
+  assert.equal(await sfSwitch.isChecked(), false);
+  const jdKey = jdSettings.getByLabel('应用 Key（AppKey）');
+  const jdSecret = jdSettings.getByLabel('应用密钥（AppSecret）', { exact: true });
+  assert.equal(await jdKey.inputValue(), '');
+  assert.equal(await jdSecret.inputValue(), '');
+  assert.equal(await sfSettings.getByLabel('顾客编码（PartnerID）').inputValue(), '');
+  await jdKey.fill('sample-app-key');
+  await jdSecret.fill('test-fixture-secret');
+  await jdSwitch.check();
+  await jdSettings.getByRole('button', { name: '保存京东物流配置' }).click();
+  await jdSettings.getByText('配置已保存。', { exact: true }).waitFor();
+  assert.equal(await jdSecret.inputValue(), '');
+  assert.equal(await jdSecret.getAttribute('placeholder'), '已保存，留空可保留');
+  assert.equal(await sfSwitch.isChecked(), false);
+  await sfSwitch.check();
+  await sfSettings.getByRole('button', { name: '保存顺丰速运配置' }).click();
+  await sfSettings.getByText('配置已保存。', { exact: true }).waitFor();
+  await jdSwitch.uncheck();
+  await jdSettings.getByRole('button', { name: '保存京东物流配置' }).click();
+  await jdSettings.getByText('配置已保存。', { exact: true }).waitFor();
+  assert.equal(await sfSwitch.isChecked(), true);
+  assert.deepEqual(requests.filter(item => item.path === '/admin/store-carriers/jd').at(-1).body.credentials, {});
+  await navigate('系统运行状态');
+  await navigate('物流系统');
+  await logistics.getByText('接口配置', { exact: true }).click();
+  await sfSwitch.waitFor();
+  assert.equal(await jdSwitch.isChecked(), false);
+  assert.equal(await sfSwitch.isChecked(), true);
+  assert.equal(await jdKey.inputValue(), 'sample-app-key');
+  assert.equal(await jdSecret.inputValue(), '');
+  await page.screenshot({ path: resolve(output, 'admin-store-carrier-settings.png'), fullPage: true });
   await navigate('生命牌文案');
   const cardTitle = page.locator('.life-card-form').getByLabel('标题', { exact: true });
   await cardTitle.fill('测试草稿标题');
@@ -1286,6 +1390,8 @@ try {
   await restricted.keyboard.press('Control+k');
   const limitedMenu = restricted.getByRole('dialog', { name: '快速前往' });
   assert.equal(await limitedMenu.getByRole('option').count(), 4, 'restricted users should see all settings subpages they can access');
+  await limitedMenu.getByRole('combobox').fill('物流');
+  assert.equal(await limitedMenu.getByRole('option').count(), 0, 'settings permission must not grant logistics access');
   await limitedMenu.getByRole('combobox').fill('员工');
   assert.equal(await limitedMenu.getByRole('option').count(), 0);
   await limitedMenu.getByRole('combobox').fill('系统运行状态');
@@ -1312,7 +1418,12 @@ try {
   fixtureOmitRealityStages = true;
   const legacyPracticePage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await prepare(legacyPracticePage, 'super_admin', ['practice']);
+  await legacyPracticePage.addInitScript(() => {
+    localStorage.setItem('myriad_she_admin_location', JSON.stringify({ section: 'practice', contentSection: 'daily-objects' }));
+  });
   await legacyPracticePage.goto(url);
+  await legacyPracticePage.getByRole('navigation', { name: '商城子菜单' }).getByRole('button', { name: '日常之物' }).waitFor();
+  await legacyPracticePage.locator('#practice-daily-objects-content').waitFor();
   await legacyPracticePage.waitForFunction(() => document.querySelector('.dashboard-shell')?.getAttribute('aria-busy') === 'false');
   await legacyPracticePage.keyboard.press('Control+k');
   const legacyMenu = legacyPracticePage.getByRole('dialog', { name: '快速前往' });
@@ -1338,6 +1449,9 @@ try {
   assert.equal(
     requests.every((request) => request.method === 'GET'
       || (request.method === 'POST' && /^\/admin\/notifications\/(read-all|[0-9a-f-]{36}\/read)$/.test(request.path))
+      || (request.method === 'POST' && request.path === '/admin/store-shipments')
+      || (request.method === 'PATCH' && /^\/admin\/store-shipments\/[0-9a-f-]{36}$/.test(request.path))
+      || (request.method === 'PATCH' && /^\/admin\/store-carriers\/(?:jd|sf)$/.test(request.path))
       || (request.method === 'POST' && request.path === '/admin/discussion-restrictions')
       || (request.method === 'PUT' && request.path === '/content/practice-copy/manage')
       || (request.method === 'PATCH' && request.path === '/content/practice/manage')
@@ -1347,7 +1461,7 @@ try {
     true,
     'navigation and draft tests must not persist unrelated data',
   );
-  console.log('PASS: 32 authorized destinations, legacy practice API normalization, issue required-field validation and editable edition copy, read-only health checks and dependency failure recovery, discussion content/restriction views, aggregate summary counts, 3 responsive viewport sizes, notification interactions, editor drafts, refresh confirmation/failure, dialogs/focus/scroll, command search/keyboard/permissions, sidebar persistence and reduced motion.');
+  console.log('PASS: 33 authorized destinations, store navigation and shipment registration/editing/filtering, legacy practice API normalization, issue required-field validation and editable edition copy, read-only health checks and dependency failure recovery, discussion content/restriction views, aggregate summary counts, 3 responsive viewport sizes, notification interactions, editor drafts, refresh confirmation/failure, dialogs/focus/scroll, command search/keyboard/permissions, sidebar persistence and reduced motion.');
 } finally {
   await browser?.close();
   await server.close();
