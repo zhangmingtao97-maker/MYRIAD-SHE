@@ -28,7 +28,7 @@ Page({
       const merged = new Map(existing.map(order => [order.id, order]));
       orders.forEach(order => merged.set(order.id, order));
       this.nextOffset = page.offset + page.items.length;
-      this.setData({ orders: [...merged.values()], hasMore: page.items.length > 0 && this.nextOffset < page.total, loaded: true });
+      this.setData({ orders: Array.from(merged.values()), hasMore: page.items.length > 0 && this.nextOffset < page.total, loaded: true });
     } catch (error) {
       if (generation === this.generation) this.setData({ error: apiErrorMessage(error, '订单读取失败') });
     } finally {
