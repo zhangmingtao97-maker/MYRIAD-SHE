@@ -5,7 +5,8 @@ import './admin-styles';
 import LegalDocumentManager from './components/LegalDocumentManager.vue';
 import SystemHealth from './components/SystemHealth.vue';
 import StoreLogistics from './components/StoreLogistics.vue';
-import StoreSales from './components/StoreSales.vue';
+import StoreInventory from './components/StoreInventory.vue';
+import StoreOrders from './components/StoreOrders.vue';
 import EditorialWorkspace, { type WorkspaceMetric, type WorkspaceTask } from './components/EditorialWorkspace.vue';
 import MemberDetailDialog from './components/MemberDetailDialog.vue';
 import type { Member, MemberAddress, MemberDetail } from './member-profile';
@@ -1805,7 +1806,7 @@ const systemNavigationExpanded = ref(isSystemSection(initialDashboardLocation.se
 const lifeCardNavigationExpanded = ref(isLifeCardSection(initialDashboardLocation.section));
 const storeNavigationExpanded = ref(isStoreSection(initialDashboardLocation.section));
 const storeLogistics = ref<InstanceType<typeof StoreLogistics> | null>(null);
-const storeSales = ref<InstanceType<typeof StoreSales> | null>(null);
+const storeSales = ref<InstanceType<typeof StoreInventory | typeof StoreOrders> | null>(null);
 const canAccessStore = computed(() => storeSections.some(section => canAccessModule(storeModules[section])));
 
 function openStoreSection(section: StoreSection) {
@@ -9209,8 +9210,8 @@ onBeforeUnmount(() => {
   </div>
 </section>
 
-      <StoreSales v-if="(activeSection === 'store-inventory' || activeSection === 'store-orders') && canAccessModule('store-sales')"
-        :key="activeSection" ref="storeSales" :mode="activeSection === 'store-inventory' ? 'inventory' : 'orders'" :request="requestStoreShipment" />
+      <StoreInventory v-if="activeSection === 'store-inventory' && canAccessModule('store-sales')" ref="storeSales" :request="requestStoreShipment" />
+      <StoreOrders v-if="activeSection === 'store-orders' && canAccessModule('store-sales')" ref="storeSales" :request="requestStoreShipment" />
       <StoreLogistics v-if="activeSection === 'logistics' && canAccessModule('logistics')" ref="storeLogistics" :request="requestStoreShipment" :can-configure-carriers="isSuperAdmin" />
       <SystemHealth
         v-if="activeSection === 'system-health' && canAccessModule('settings')"

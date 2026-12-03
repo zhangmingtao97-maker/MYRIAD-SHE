@@ -33,6 +33,7 @@ try {
   const permissions = ['journal', 'practice', 'pages', 'media', 'contributions', 'discussion-reports', 'observations', 'privacy', 'members', 'audit', 'life-cards', 'life-card-views', 'logistics', 'store-sales', 'settings'];
   const shipments = [];
   let inventoryRow = { productId: 'notebook', name: '随身记录本', published: true, unitPriceCents: null, stockOnHand: 0, enabled: false, reserved: 0, version: 0 };
+  const pricedItem = { productId: 'linen-bag', name: '亚麻随行袋', published: false, unitPriceCents: 12800, stockOnHand: 18, enabled: true, reserved: 3, version: 2 };
   const carrierSettings = Object.fromEntries(['jd', 'sf'].map(carrier => [carrier, {
     carrier, enabled: false, version: 1, fields: {}, savedCredentials: [],
   }]));
@@ -284,7 +285,7 @@ try {
       requests.push({ path, method: route.request().method(), query: url.search, body });
       const send = (json) => route.fulfill({ json });
       if (path === '/admin/me') return send({ id: 'test-admin', username: 'editor', displayName: 'Test Editor', role, permissions: modules });
-      if (path === '/admin/store/inventory') return send({ checkoutEnabled: false, items: [inventoryRow] });
+      if (path === '/admin/store/inventory') return send({ checkoutEnabled: false, items: [inventoryRow, pricedItem] });
       if (path === '/admin/store/inventory/notebook' && route.request().method() === 'PATCH') {
         assert.equal(body.version, inventoryRow.version);
         inventoryRow = { ...inventoryRow, ...body, version: inventoryRow.version + 1 };
@@ -1113,13 +1114,44 @@ try {
   assert.deepEqual(await storeMenu.getByRole('button').allTextContents(), ['日常之物', '商品管理', '售价与库存', '订单管理', '商城开放', '物流系统']);
   await storeMenu.getByRole('button', { name: '售价与库存', exact: true }).click();
   const inventory = page.locator('#store-inventory');
-  await inventory.getByText('小程序购买入口暂未开放，可以提前设置售价和库存。').waitFor();
+  await inventory.getByText('小程序购买入口暂未开放').waitFor();
+  const rows = inventory.locator('tbody tr');
+  const summaryAvailable = inventory.locator('.available-total dd');
+  assert.equal((await summaryAvailable.textContent()).trim(), '15 件');
+  await page.screenshot({ path: resolve(output, 'admin-inventory-desktop.png'), animations: 'disabled' });
+  await inventory.getByLabel('搜索商品名称或编号').fill('LINEN');
+  assert.equal(await rows.count(), 1);
+  await inventory.getByLabel('筛选商品').selectOption('unpriced');
+  await inventory.getByText('没有符合条件的商品').waitFor();
+  await inventory.getByRole('button', { name: '清除筛选' }).click();
+  await inventory.getByRole('button', { name: '编辑库存 亚麻随行袋' }).click();
+  await inventory.getByLabel('实物库存').fill('2');
+  assert.equal(await inventory.getByLabel('实物库存').evaluate(input => input.validity.rangeUnderflow), true);
+  await inventory.getByLabel('实物库存').fill('10');
+  await inventory.getByText('7 件', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await inventory.getByRole('dialog').count(), 0);
+  await inventory.getByLabel('筛选商品').selectOption('unpriced');
+  assert.equal(await rows.count(), 1);
   await inventory.getByRole('button', { name: '编辑库存 随身记录本' }).click();
   await inventory.getByLabel('售价（元）').fill('88.50');
   await inventory.getByLabel('实物库存').fill('6');
   await inventory.getByLabel('允许购买').check();
   await inventory.getByRole('button', { name: '保存售价和库存' }).click();
   await inventory.getByText('售价和库存已保存。').waitFor();
+  assert.equal(await rows.count(), 0);
+  await inventory.getByRole('button', { name: '清除筛选' }).click();
+  assert.equal((await summaryAvailable.textContent()).trim(), '21 件');
+  await page.getByRole('button', { name: '刷新页面', exact: true }).click();
+  await inventory.getByText('售价和库存已保存。').waitFor({ state: 'hidden' });
+  const originalSize = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await inventory.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+  await inventory.screenshot({ path: resolve(output, 'admin-inventory-mobile.png') });
+  await inventory.getByRole('button', { name: '编辑库存 随身记录本' }).click();
+  await page.screenshot({ path: resolve(output, 'admin-inventory-editor-mobile.png') });
+  await inventory.getByRole('button', { name: '取消编辑' }).click();
+  await page.setViewportSize(originalSize);
   assert.equal(inventoryRow.unitPriceCents, 8850);
   assert.equal(inventoryRow.stockOnHand, 6);
   assert.equal(inventoryRow.enabled, true);
